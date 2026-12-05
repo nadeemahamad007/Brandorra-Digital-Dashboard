@@ -1,0 +1,2151 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import Login from './components/Login';
+import {
+  login as apiLogin,
+  getProfile,
+  getClients,
+  createClient,
+  updateClient,
+  deleteClient,
+  getRetainers,
+  createRetainer,
+  updateRetainer,
+  deleteRetainer,
+  getEmployees,
+  createEmployee,
+  updateEmployee,
+  deleteEmployee,
+  getDepartments,
+  getCandidates,
+  getCandidate,
+  createCandidate,
+  updateCandidate,
+   archiveCandidate,
+  getArchivedCandidates,
+  restoreCandidate,
+  getCandidateResumes,
+  uploadCandidateResume,
+  getResumePreview,
+  downloadResume,
+  getResumeTrash,
+  deleteResume,
+  restoreResume
+} from './services/api';
+import { createRoot } from 'react-dom/client';
+import { LayoutDashboard, Users, FolderKanban, CalendarDays, UserRound, Wallet, Clock3, BriefcaseBusiness, Megaphone, ChartNoAxesCombined, Settings, Search, Bell, ChevronDown, Plus, ArrowUpRight, IndianRupee, CircleAlert, CheckCircle2, FileText, Upload, SlidersHorizontal, Menu, X, MoreHorizontal, Eye, Download, Filter, Camera, Pencil, Trash2, CalendarClock, Building2, ListTodo } from 'lucide-react';
+import logo from './assets/brandorra-logo.jpeg';
+import brandorraBanner from './assets/brandorra-banner.png';
+import './styles.css';
+
+const nav = [
+  ['Dashboard',LayoutDashboard],['Clients & Retainers',Building2],['Projects & Campaigns',FolderKanban],['Content Calendar',CalendarDays],['Employees',Users],['Payroll',Wallet],['Attendance & Leave',Clock3],['Recruitment & Resumes',BriefcaseBusiness],['Influencers',Megaphone],['Reports & Analytics',ChartNoAxesCombined],['Settings',Settings]
+];
+const clients = [
+  {name:'Zivora Fashion',service:'Social Media + Ads',retainer:'?1,00,000',billing:'1st of month',manager:'Aman Gupta',status:'Active'},
+  {name:'Urban Bites',service:'Content + SEO',retainer:'?75,000',billing:'5th of month',manager:'Neha Singh',status:'Active'},
+  {name:'FitLife',service:'Meta Ads',retainer:'?50,000',billing:'10th of month',manager:'Ayan Khan',status:'Active'},
+  {name:'TechNova',service:'Web/App Dev',retainer:'?1,20,000',billing:'12th of month',manager:'Priya Kapoor',status:'Active'},
+  {name:'HomeCraft',service:'Content + Shoots',retainer:'?60,000',billing:'20th of month',manager:'Rohit Malhotra',status:'Onboarding'}
+];
+const initialCandidates = [
+  {name:'Rahul P.',role:'Graphic Designer',experience:'3 yrs',ctc:'4.5 LPA',source:'LinkedIn',status:'Shortlisted',skills:'Photoshop, Illustrator, Figma',email:'rahul.p@example.com',phone:'+91 98765 43210'},
+  {name:'Sneha K.',role:'Video Editor',experience:'2 yrs',ctc:'3.2 LPA',source:'Indeed',status:'Interview',skills:'Premiere Pro, After Effects',email:'sneha.k@example.com',phone:'+91 98765 43211'},
+  {name:'Aditya M.',role:'Meta Ads Specialist',experience:'4 yrs',ctc:'6.0 LPA',source:'WorkIndia',status:'Trial Task',skills:'Meta Ads, Analytics, Excel',email:'aditya.m@example.com',phone:'+91 98765 43212'},
+  {name:'Pooja S.',role:'Social Media Manager',experience:'3 yrs',ctc:'4.8 LPA',source:'Hirect',status:'Offer',skills:'Content strategy, Instagram',email:'pooja.s@example.com',phone:'+91 98765 43213'},
+  {name:'Kunal R.',role:'Web Developer',experience:'2 yrs',ctc:'4.2 LPA',source:'LinkedIn',status:'New',skills:'React, JavaScript, CSS',email:'kunal.r@example.com',phone:'+91 98765 43214'}
+];
+const tasks = [
+  {title:'Website UI Design',client:'TechNova',tag:'Web/App Dev',priority:'High',date:'28 Oct',stage:'Backlog'},
+  {title:'Social Media Strategy',client:'Zivora Fashion',tag:'Social Media',priority:'Medium',date:'2 Nov',stage:'Backlog'},
+  {title:'Reel Editing',client:'Urban Bites',tag:'Video Editing',priority:'High',date:'26 Oct',stage:'To Do'},
+  {title:'Ad Creative Design',client:'FitLife',tag:'Meta Ads',priority:'Medium',date:'28 Oct',stage:'To Do'},
+  {title:'Meta Ads Campaign',client:'TechNova',tag:'Meta Ads',priority:'High',date:'25 Oct',stage:'In Progress'},
+  {title:'Product Shoot',client:'Urban Bites',tag:'Videography',priority:'Medium',date:'27 Oct',stage:'In Progress'},
+  {title:'Graphic Designs',client:'FitLife',tag:'Design',priority:'Medium',date:'24 Oct',stage:'Client Review'},
+  {title:'SEO Reports',client:'Urban Bites',tag:'SEO',priority:'Low',date:'23 Oct',stage:'Completed'}
+];
+const creators = [
+  {handle:'@neha.lifestyle',category:'Fashion',location:'Mumbai',followers:'1.2M',er:'4.8%',rate:'?25,000',status:'Contacted'},
+  {handle:'@mumbaifoodie',category:'Food',location:'Mumbai',followers:'250K',er:'5.2%',rate:'?35,000',status:'Negotiating'},
+  {handle:'@travelwithkiran',category:'Travel',location:'Pune',followers:'180K',er:'4.1%',rate:'?30,000',status:'Confirmed'},
+  {handle:'@fit_ankit',category:'Fitness',location:'Indore',followers:'300K',er:'3.9%',rate:'?40,000',status:'Contacted'}
+];
+const money = v => v;
+
+function App() {
+  const [authToken, setAuthToken] = useState(
+    () => localStorage.getItem('brandorra_auth_token') || ''
+  );
+  const [authUser, setAuthUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authInitializing, setAuthInitializing] = useState(true);
+  const [authError, setAuthError] = useState('');
+
+  // Restore the existing login session after refresh
+  useEffect(() => {
+    const savedToken = localStorage.getItem('brandorra_auth_token');
+
+    if (!savedToken) {
+      setAuthInitializing(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const restoreSession = async () => {
+      try {
+        const profile = await getProfile(savedToken);
+
+        if (!cancelled) {
+          setAuthToken(savedToken);
+          setAuthUser(profile.user);
+        }
+      } catch (error) {
+        localStorage.removeItem('brandorra_auth_token');
+
+        if (!cancelled) {
+          setAuthToken('');
+          setAuthUser(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthInitializing(false);
+        }
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleLogin = async (email, password) => {
+    setAuthLoading(true);
+    setAuthError('');
+
+    try {
+      const result = await apiLogin(email, password);
+      const profile = await getProfile(result.token);
+
+      localStorage.setItem('brandorra_auth_token', result.token);
+
+      setAuthToken(result.token);
+      setAuthUser(profile.user);
+    } catch (error) {
+      setAuthError(error.message || 'Unable to sign in. Please try again.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('brandorra_auth_token');
+
+    setAuthToken('');
+    setAuthUser(null);
+    setAuthError('');
+    setActive('Dashboard');
+  };
+
+  
+const [clientRecords,setClientRecords] = useState([]);
+const [retainerRecords, setRetainerRecords] = useState([]);
+const [retainersLoading, setRetainersLoading] = useState(false);
+const [retainersError, setRetainersError] = useState('');
+
+const [clientsLoading,setClientsLoading] = useState(false);
+const [clientsError,setClientsError] = useState('');
+const [clientForm,setClientForm] = useState({client_name:'',company_name:'',contact_person:'',email:'',phone:'',industry:'',status:'prospect',notes:''});
+ const [editingClientId, setEditingClientId] = useState(null);
+ const [editingRetainerId, setEditingRetainerId] = useState(null);
+
+const [retainerForm, setRetainerForm] = useState({
+  client_id: '',
+  retainer_name: '',
+  fee_amount: '',
+  currency: 'INR',
+  billing_frequency: 'monthly',
+  start_date: '',
+  end_date: '',
+  status: 'pending',
+  notes: ''
+});
+
+// Employee management state
+const [employeeRecords, setEmployeeRecords] = useState([]);
+const [departmentRecords, setDepartmentRecords] = useState([]);
+const [employeesLoading, setEmployeesLoading] = useState(false);
+const [employeesError, setEmployeesError] = useState('');
+const [editingEmployeeId, setEditingEmployeeId] = useState(null);
+
+
+const [employeeForm, setEmployeeForm] = useState({
+  full_name: '',
+  employee_code: '',
+  work_email: '',
+  phone: '',
+  job_title: '',
+  custom_job_title: '',
+  department_id: '',
+  employment_type: 'full_time',
+  employment_status: 'active',
+  joining_date: ''
+});
+
+
+  useEffect(() => {
+    if (!authToken) return;
+    let cancelled = false;
+    const loadClients = async () => {
+      setClientsLoading(true);
+      setClientsError('');
+      try {
+        const result = await getClients(authToken);
+        if (!cancelled) setClientRecords(result.clients || []);
+      } catch (error) {
+        if (!cancelled) setClientsError(error.message || 'Unable to load clients.');
+      } finally {
+        if (!cancelled) setClientsLoading(false);
+      }
+    };
+    loadClients();
+    return () => { cancelled = true; };
+  }, [authToken]);
+
+
+  useEffect(() => {
+    if (!authToken) return;
+    let cancelled = false;
+
+    const loadRetainers = async () => {
+      setRetainersLoading(true);
+      setRetainersError('');
+
+      try {
+        const result = await getRetainers(authToken);
+        if (!cancelled) {
+          setRetainerRecords(result.retainers || []);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setRetainersError(error.message || 'Unable to load retainers.');
+        }
+      } finally {
+        if (!cancelled) setRetainersLoading(false);
+      }
+    };
+
+    loadRetainers();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken]);
+
+  
+useEffect(() => {
+  if (!authToken) return;
+
+  let cancelled = false;
+
+  const loadCandidates = async () => {
+    try {
+      const result = await getCandidates(authToken);
+
+      if (!cancelled) {
+        const sourceDisplayMap = {
+          linkedin: 'LinkedIn',
+          indeed: 'Indeed',
+          workindia: 'WorkIndia',
+          hirect: 'Hirect',
+          referral: 'Referral',
+          website: 'Direct application',
+          other: 'Other',
+        };
+
+        const statusDisplayMap = {
+          new_application: 'New',
+          screened: 'Screened',
+          shortlisted: 'Shortlisted',
+          interview_scheduled: 'Interview',
+          trial_task_assigned: 'Trial Task',
+          offer_extended: 'Offer',
+          hired: 'Hired',
+          rejected: 'Rejected',
+        };
+
+        const mappedCandidates = (result.candidates || []).map(
+          (candidate) => ({
+            ...candidate,
+            id: candidate.candidate_id,
+            name: candidate.full_name || '',
+            role: candidate.current_job_title || candidate.applied_for || '',
+            experience: candidate.experience_years != null
+              ? `${candidate.experience_years} yrs`
+              : '',
+            ctc: candidate.expected_ctc != null
+              ? String(candidate.expected_ctc)
+              : '',
+            skills: candidate.core_skills || '',
+            source: sourceDisplayMap[candidate.source_platform] || 'Other',
+            status: statusDisplayMap[candidate.hiring_status] || 'New',
+          })
+        );
+
+        setCandidateRecords(mappedCandidates);
+      }
+    } catch (error) {
+      console.error('Unable to load candidates:', error);
+
+      if (!cancelled) {
+        toast('Unable to load candidates from the server.');
+      }
+    }
+  };
+
+  loadCandidates();
+
+  return () => {
+    cancelled = true;
+  };
+}, [authToken]);
+
+
+  const [active,setActive] = useState('Dashboard'); const [query,setQuery] = useState(''); const [mobileOpen,setMobileOpen] = useState(false); const [modal,setModal] = useState(''); 
+  const [candidateRecords,setCandidateRecords] = useState(initialCandidates); 
+  const [archivedCandidates, setArchivedCandidates] = useState([]);
+  const [showArchivedCandidates, setShowArchivedCandidates] = useState(false);
+  const [archivedSearch, setArchivedSearch] = useState('');
+  const [resumeRecords, setResumeRecords] = useState([]);
+  const [resumeTrashRecords, setResumeTrashRecords] = useState([]);
+  const [resumeTrashLoading, setResumeTrashLoading] = useState(false);
+  const [resumeTrashError, setResumeTrashError] = useState('');
+  const [showResumeTrash, setShowResumeTrash] = useState(false);
+  const [resumeLoading, setResumeLoading] = useState(false);
+  const [resumeError, setResumeError] = useState('');
+  const [resumePreviewUrl, setResumePreviewUrl] = useState('');
+  const [selectedCandidate,setSelectedCandidate] = useState(initialCandidates[0]); const [candidateSource,setCandidateSource] = useState('All sources'); const [candidateStatus,setCandidateStatus] = useState('All statuses'); const [clientFilter,setClientFilter] = useState('All clients'); const [tasksState,setTasksState] = useState(tasks); const [notice,setNotice] = useState(''); const [uploadedResume,setUploadedResume] = useState(null); const [candidateForm,setCandidateForm] = useState({name:'',role:'',experience:'',ctc:'',source:'LinkedIn',status:'New',skills:'',email:'',phone:''});
+  const [clientRetainerTab, setClientRetainerTab] = useState('clients');
+  useEffect(() => {
+  if (!authToken || !selectedCandidate?.id) {
+    setResumeRecords([]);
+    setResumeError('');
+    return;
+  }
+
+  let cancelled = false;
+
+  const loadResumeRecords = async () => {
+    setResumeLoading(true);
+    setResumeError('');
+
+    try {
+      const result = await getCandidateResumes(
+        authToken,
+        selectedCandidate.id
+      );
+
+      if (!cancelled) {
+        setResumeRecords(result.resumes || []);
+      }
+    } catch (error) {
+      if (!cancelled) {
+        setResumeRecords([]);
+        setResumeError(error.message || 'Unable to load resume history.');
+      }
+    } finally {
+      if (!cancelled) {
+        setResumeLoading(false);
+      }
+    }
+  };
+
+  loadResumeRecords();
+
+  return () => {
+    cancelled = true;
+  };
+}, [authToken, selectedCandidate?.id]);
+
+  
+useEffect(() => {
+  if (!authToken) return;
+
+  let cancelled = false;
+
+  const loadCandidates = async () => {
+    try {
+      const result = await getCandidates(authToken);
+
+      if (!cancelled) {
+        const sourceDisplayMap = {
+          linkedin: 'LinkedIn',
+          indeed: 'Indeed',
+          workindia: 'WorkIndia',
+          hirect: 'Hirect',
+          referral: 'Referral',
+          website: 'Direct application',
+          other: 'Other',
+        };
+
+        const statusDisplayMap = {
+          new_application: 'New',
+          screened: 'Screened',
+          shortlisted: 'Shortlisted',
+          interview_scheduled: 'Interview',
+          trial_task_assigned: 'Trial Task',
+          offer_extended: 'Offer',
+          hired: 'Hired',
+          rejected: 'Rejected',
+        };
+
+        const mappedCandidates = (result.candidates || []).map(
+          (candidate) => ({
+            ...candidate,
+            id: candidate.candidate_id,
+            name: candidate.full_name || '',
+            role: candidate.current_job_title || candidate.applied_for || '',
+            experience: candidate.experience_years != null
+              ? `${candidate.experience_years} yrs`
+              : '',
+            ctc: candidate.expected_ctc != null
+              ? String(candidate.expected_ctc)
+              : '',
+            skills: candidate.core_skills || '',
+            source: sourceDisplayMap[candidate.source_platform] || 'Other',
+            status: statusDisplayMap[candidate.hiring_status] || 'New',
+          })
+        );
+
+        setCandidateRecords(mappedCandidates);
+      }
+    } catch (error) {
+      console.error('Unable to load candidates:', error);
+
+      if (!cancelled) {
+        toast('Unable to load candidates from the server.');
+      }
+    }
+  };
+
+  loadCandidates();
+
+  return () => {
+    cancelled = true;
+  };
+}, [authToken]);
+
+
+ const filteredCandidates = useMemo(()=>candidateRecords.filter(c=>(candidateSource==='All sources'||c.source===candidateSource)&&(candidateStatus==='All statuses'||c.status===candidateStatus)&&`${c.name} ${c.role} ${c.skills} ${c.source} ${c.email} ${c.experience}`.toLowerCase().includes(query.toLowerCase())),[candidateRecords,candidateSource,candidateStatus,query]);
+ const filteredClients = useMemo(()=>clientRecords.filter(c=>(clientFilter==="All clients"||c.status===clientFilter)&&`${c.client_name||""} ${c.company_name||""} ${c.contact_person||""} ${c.email||""} ${c.industry||""}`.toLowerCase().includes(query.toLowerCase())),[clientRecords,query,clientFilter]);
+ const toast = msg => {setNotice(msg); setTimeout(()=>setNotice(''),2600)};
+ const refreshClients = async () => {
+   const result = await getClients(authToken);
+   setClientRecords(result.clients || []);
+ };
+ const refreshRetainers = async () => {
+   const result = await getRetainers(authToken);
+   setRetainerRecords(result.retainers || []);
+ };
+
+ const loadArchivedCandidates = async () => {
+  try {
+    const result = await getArchivedCandidates(authToken);
+    setArchivedCandidates(result.candidates || []);
+  } catch (error) {
+    toast(error.message || 'Unable to load archived candidates.');
+  }
+};
+
+ const openEditClient = client => {
+   setEditingClientId(client.client_id);
+   setClientForm({
+     client_name: client.client_name || '',
+     company_name: client.company_name || '',
+     contact_person: client.contact_person || '',
+     email: client.email || '',
+     phone: client.phone || '',
+     industry: client.industry || '',
+     status: client.status || 'prospect',
+     notes: client.notes || ''
+   });
+   setModal('Edit client');
+ };
+ const removeClient = async client => {
+   if (!window.confirm(`Delete client "${client.client_name}"? This action cannot be undone.`)) return;
+   try {
+     await deleteClient(authToken, client.client_id);
+     await refreshClients();
+     await refreshRetainers();
+     toast('Client deleted successfully.');
+   } catch (error) {
+     toast(error.message || 'Unable to delete client. Check linked retainers and permissions.');
+   }
+ };
+ const openEditRetainer = retainer => {
+   setEditingRetainerId(retainer.retainer_id);
+   setRetainerForm({
+     client_id: String(retainer.client_id || ''),
+     retainer_name: retainer.retainer_name || '',
+     fee_amount: retainer.fee_amount ?? '',
+     currency: retainer.currency || 'INR',
+     billing_frequency: retainer.billing_frequency || 'monthly',
+     start_date: retainer.start_date ? String(retainer.start_date).slice(0, 10) : '',
+     end_date: retainer.end_date ? String(retainer.end_date).slice(0, 10) : '',
+     status: retainer.status || 'pending',
+     notes: retainer.notes || ''
+   });
+   setModal('Edit retainer');
+ };
+ const removeRetainer = async retainer => {
+   if (!window.confirm(`Delete retainer "${retainer.retainer_name || retainer.client_name}"? This action cannot be undone.`)) return;
+   try {
+     await deleteRetainer(authToken, retainer.retainer_id);
+     await refreshRetainers();
+     toast('Retainer deleted successfully.');
+   } catch (error) {
+     toast(error.message || 'Unable to delete retainer.');
+   }
+ };
+ const moveTask=(title,stage)=>setTasksState(old=>old.map(t=>t.title===title?{...t,stage}:t));
+ const Sidebar = () => <aside className={`sidebar ${mobileOpen?'open':''}`}><div className="brand"><img src={logo} alt="Brandorra Digital logo"/><button className="close-mobile" onClick={()=>setMobileOpen(false)}><X size={18}/></button></div><nav>{nav.map(([label,Icon])=><button key={label} className={`nav-item ${active===label?'active':''}`} onClick={()=>{setActive(label);setMobileOpen(false);setQuery('')}}><Icon size={17}/><span>{label}</span></button>)}</nav><div className="user-card"><div className="avatar">{(authUser?.fullName || "User").split(" ").map(part=>part[0]).join("").slice(0,2).toUpperCase()}</div><div><b>{authUser?.fullName}</b><small>{(authUser?.roles || []).join(" ï¿½ ") || "User"}</small></div><button className="text-btn" onClick={handleLogout}>Logout</button></div></aside>;
+ const Header=()=> <header className="topbar"><button className="icon-btn menu-toggle" onClick={()=>setMobileOpen(!mobileOpen)}><Menu size={19}/></button><div className="global-search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search clients, projects, employees, candidatesâ€¦"/><kbd>âŒ˜ K</kbd></div><div className="top-actions"><button className="icon-btn" onClick={()=>toast('You are all caught up in this demo.')} aria-label="Notifications"><Bell size={18}/><i/></button><button className="date-pill" onClick={()=>toast('Demo date: 25 October 2026')}><CalendarDays size={15}/> <span>25 Oct 2026</span><ChevronDown size={14}/></button><div className="avatar">{(authUser?.fullName || "User").split(" ").map(part=>part[0]).join("").slice(0,2).toUpperCase()}</div></div></header>;
+ const KPI=({icon:Icon,label,value,sub,color='blue',alert=false})=><div className={`kpi ${alert?'kpi-alert':''}`}><div className={`kpi-icon ${color}`}><Icon size={20}/></div><div className="kpi-content"><span>{label}</span><strong>{value}</strong><small className={alert?'danger':'positive'}>{sub}</small></div></div>;
+ const SectionTitle=({title,desc,action, onAction})=><div className="section-title"><div><h2>{title}</h2>{desc&&<p>{desc}</p>}</div>{action&&<button className="btn btn-primary" onClick={onAction}><Plus size={15}/>{action}</button>}</div>;
+ const Table=({headers,children})=><div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
+ const Status=({children})=><span className={'status '+String(children).toLowerCase().replace(/[^a-z]+/g,'-')}>{children}</span>;
+ const Dashboard=()=> <><div className="welcome-row"><div className="welcome-text"><p className="eyebrow">SUNDAY, 25 OCTOBER 2026</p><h1>Welcome back, {authUser?.fullName || 'there'} <span className="wave">?</span></h1><p className="muted">Hereï¿½s whatï¿½s happening at Brandorra Digital today.</p><button className="btn btn-outline dashboard-refresh" onClick={()=>toast('Dashboard refreshed with demo data.')}><ChartNoAxesCombined size={16}/> Refresh overview</button></div><div className="brandorra-promo-banner"><img src={brandorraBanner} alt="Brandorra Digital â€” Creative Ideas, Digital Growth, Real Impact" /></div></div><div className="kpi-grid"><KPI icon={Users} label="Active Clients" value="18" sub="? 3 this month"/><KPI icon={IndianRupee} label="Monthly Retainers" value="?6,50,000" sub="? 12% vs last month" color="orange"/><KPI icon={ChartNoAxesCombined} label="Agency Fees Collected" value="?5,20,000" sub="80% collected" color="cyan"/><KPI icon={CircleAlert} label="Agency Fees Pending" value="?1,30,000" sub="4 overdue invoices" color="pink" alert/><KPI icon={Wallet} label="Client Direct Spend" value="?12,40,000" sub="Ad budgets & influencer payouts" color="purple"/><KPI icon={Megaphone} label="Active Campaigns" value="27" sub="Across 6 service types" color="blue"/></div><div className="dashboard-grid"><div className="panel revenue-panel"><div className="panel-head"><div><h3>Revenue Overview</h3><p>Agency fees collected, pending and client direct spend</p></div><select aria-label="Revenue period"><option>Last 10 months</option><option>Last 6 months</option><option>This year</option></select></div><div className="legend"><span><i className="dot blue-dot"/>Collected</span><span><i className="dot pink-dot"/>Pending</span><span><i className="dot gray-dot"/>Client direct spend</span></div><div className="chart"><div className="y-labels"><span>?20L</span><span>?15L</span><span>?10L</span><span>?5L</span><span>?0</span></div><svg viewBox="0 0 600 220" preserveAspectRatio="none" role="img" aria-label="Illustrative revenue trend chart"><defs><linearGradient id="area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#3478f6" stopOpacity=".20"/><stop offset="100%" stopColor="#3478f6" stopOpacity="0"/></linearGradient></defs>{[20,65,110,155,200].map(y=><line key={y} x1="0" y1={y} x2="600" y2={y} stroke="#e7edf5" strokeDasharray="3 4"/>)}<path d="M0 166 L65 140 L130 126 L195 135 L260 115 L325 78 L390 90 L455 88 L520 52 L560 66 L600 32 L600 200 L0 200 Z" fill="url(#area)"/><polyline points="0,166 65,140 130,126 195,135 260,115 325,78 390,90 455,88 520,52 560,66 600,32" fill="none" stroke="#3478f6" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round"/><polyline points="0,185 65,176 130,181 195,164 260,170 325,150 390,155 455,142 520,120 560,130 600,115" fill="none" stroke="#e84d9b" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/><polyline points="0,197 65,190 130,194 195,186 260,190 325,180 390,185 455,178 520,170 560,174 600,168" fill="none" stroke="#94a3b8" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round"/></svg></div><div className="months">{['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov'].map(m=><span key={m}>{m}</span>)}</div></div><div className="panel service-panel"><div className="panel-head"><div><h3>Campaigns by Service</h3><p>Active campaign distribution</p></div><button className="text-btn" onClick={()=>setActive('Projects & Campaigns')}>View all</button></div><div className="service-content"><div className="donut"><div><b>27</b><small>Active</small></div></div><div className="service-legend">{[['Meta Ads','8','#3478f6'],['Social Media','6','#a855f7'],['SEO','4','#11a9b8'],['Web/App Dev','3','#fb923c'],['Videography','3','#ec4899'],['Content Design','3','#fbbf24']].map(([name,n,c])=><div key={name}><i style={{background:c}}/><span>{name}</span><b>{n}</b></div>)}</div></div></div><div className="panel events-panel"><div className="panel-head"><div><h3>Upcoming Shoots & Events</h3><p>Production schedule</p></div><button className="text-btn" onClick={()=>setActive('Content Calendar')}>View all</button></div>{[['28','OCT','Product Shoot â€” Lifestyle Collection','Mumbai Studio','In 3 days'],['02','NOV','Brand Exhibition â€” Delhi','Pragati Maidan','In 8 days'],['10','NOV','Influencer Collaboration Shoot','Bandra, Mumbai','In 16 days'],['15','NOV','Client Venue Activation','Bengaluru','In 21 days']].map(e=><div className="event-row" key={e[2]}><div className="event-date"><b>{e[0]}</b><small>{e[1]}</small></div><div className="event-info"><b>{e[2]}</b><small>{e[3]}</small></div><span className="event-count">{e[4]}</span></div>)}</div></div></>;
+
+
+const Retainers = () => (
+  <>
+    <SectionTitle
+  title="Retainer Management"
+  desc="Track client fees, billing frequency and contract status."
+  action="Add retainer"
+  onAction={() => {
+    setRetainerForm({
+      client_id: '',
+      retainer_name: '',
+      fee_amount: '',
+      currency: 'INR',
+      billing_frequency: 'monthly',
+      start_date: '',
+      end_date: '',
+      status: 'pending',
+      notes: ''
+    });
+    setModal('Add retainer');
+  }}
+/>
+
+    {retainersError && (
+      <div className="helper-note">
+        <CircleAlert size={15} /> {retainersError}
+      </div>
+    )}
+
+    {retainersLoading ? (
+      <div className="panel empty-state">
+        Loading retainers from database...
+      </div>
+    ) : (
+      <div className="panel">
+        <Table
+          headers={[
+            'Client',
+            'Retainer Fee',
+            'Currency',
+            'Billing Frequency',
+            'Start Date',
+            'End Date',
+            'Status',
+            'Actions'
+          ]}
+        >
+          {retainerRecords.map(r => (
+            <tr key={r.retainer_id}>
+              <td><b>{r.client_name || 'ï¿½'}</b></td>
+              <td>{r.fee_amount ?? 'ï¿½'}</td>
+              <td>{r.currency || 'INR'}</td>
+              <td>{r.billing_frequency || 'ï¿½'}</td>
+              <td>{r.start_date || 'ï¿½'}</td>
+              <td>{r.end_date || 'ï¿½'}</td>
+              <td><Status>{r.status}</Status></td>
+              <td>
+                <div className="table-actions">
+                  <button className="icon-btn" title="Edit retainer" onClick={() => openEditRetainer(r)}><Pencil size={15}/></button>
+                  <button className="icon-btn" title="Delete retainer" onClick={() => removeRetainer(r)}><Trash2 size={15}/></button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </Table>
+
+        {retainerRecords.length === 0 && (
+          <div className="empty-state">
+            <Building2 size={24} />
+            <b>No retainers found</b>
+            <span>No retainer records are currently available.</span>
+          </div>
+        )}
+      </div>
+    )}
+  </>
+);
+
+const Clients = () => (
+  <>
+    <SectionTitle
+      title="Clients & Retainers"
+      desc="Manage client profiles, company details and onboarding."
+      action={clientRetainerTab === 'clients' ? 'Add client' : undefined}
+      onAction={() => {
+        setEditingClientId(null);
+        setClientForm({client_name:'',company_name:'',contact_person:'',email:'',phone:'',industry:'',status:'prospect',notes:''});
+        setModal('Add client');
+      }}
+    />
+
+    <div className="toolbar">
+      <button
+        className={`btn ${clientRetainerTab === 'clients' ? 'btn-primary' : 'btn-outline'}`}
+        onClick={() => setClientRetainerTab('clients')}
+      >
+        Clients
+      </button>
+
+      <button
+        className={`btn ${clientRetainerTab === 'retainers' ? 'btn-primary' : 'btn-outline'}`}
+        onClick={() => setClientRetainerTab('retainers')}
+      >
+        Retainers
+      </button>
+    </div>
+
+    {clientRetainerTab === 'clients' && (
+      <>
+        <div className="toolbar">
+          <div className="search-field">
+            <Search size={15} />
+            <input
+              placeholder="Search clients..."
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+            />
+          </div>
+
+          <select
+            value={clientFilter}
+            onChange={e => setClientFilter(e.target.value)}
+          >
+            <option>All clients</option>
+            <option value="prospect">Prospect</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+            <option value="archived">Archived</option>
+          </select>
+        </div>
+
+        {clientsError && (
+          <div className="helper-note">
+            <CircleAlert size={15} /> {clientsError}
+          </div>
+        )}
+
+        {clientsLoading ? (
+          <div className="panel empty-state">
+            Loading clients from database...
+          </div>
+        ) : (
+          <div className="panel">
+            <Table headers={[
+              'Client / Brand',
+              'Company',
+              'Contact person',
+              'Industry',
+              'Email',
+              'Status',
+              'Actions'
+            ]}>
+              {filteredClients.map(c => (
+                <tr key={c.client_id}>
+                  <td>
+                    <div className="client-name">
+                      <span className="client-logo">
+                        {(c.client_name || 'C')[0].toUpperCase()}
+                      </span>
+                      <b>{c.client_name}</b>
+                    </div>
+                  </td>
+                  <td>{c.company_name || 'ï¿½'}</td>
+                  <td>{c.contact_person || 'ï¿½'}</td>
+                  <td>{c.industry || 'ï¿½'}</td>
+                  <td>{c.email || 'ï¿½'}</td>
+                  <td><Status>{c.status}</Status></td>
+                  <td>
+                    <div className="table-actions">
+                      <button className="icon-btn" title="Edit client" onClick={() => openEditClient(c)}><Pencil size={15}/></button>
+                      <button className="icon-btn" title="Delete client" onClick={() => removeClient(c)}><Trash2 size={15}/></button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </Table>
+
+            {filteredClients.length === 0 && (
+              <div className="empty-state">
+                <Building2 size={24} />
+                <b>No clients found</b>
+                <span>
+                  {clientsError
+                    ? 'Check your access or backend connection.'
+                    : 'No matching client records are available.'}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </>
+    )}
+
+    {clientRetainerTab === 'retainers' && <Retainers />}
+  </>
+);
+
+
+  const Projects=()=> <><SectionTitle title="Projects & Campaigns" desc="Track tasks across the agency workflow." action="Add task" onAction={()=>setModal('Add task')}/><div className="toolbar"><select><option>All clients</option>{clients.map(c=><option key={c.name}>{c.name}</option>)}</select><select><option>All workstreams</option><option>Design</option><option>Meta Ads</option><option>Web/App Dev</option><option>SEO</option></select><div className="toolbar-spacer"/><span className="muted small">Move a task using its stage menu</span></div><div className="kanban">{['Backlog','To Do','In Progress','Client Review','Completed'].map(stage=><div className="kanban-col" key={stage}><div className="kanban-head"><b>{stage}</b><span>{tasksState.filter(t=>t.stage===stage).length}</span></div>{tasksState.filter(t=>t.stage===stage).map(t=><div className="task-card" key={t.title}><div className="task-tag">{t.tag}</div><b>{t.title}</b><small>{t.client}</small><div className="task-bottom"><Status>{t.priority}</Status><small>{t.date}</small></div><select aria-label={`Move ${t.title}`} value={t.stage} onChange={e=>moveTask(t.title,e.target.value)}>{['Backlog','To Do','In Progress','Client Review','Completed'].map(s=><option key={s}>{s}</option>)}</select></div>)}</div>)}</div></>;
+ const Calendar=()=> <><SectionTitle title="Content & Media Calendar" desc="Publishing schedules, shoot logistics and creative delivery." action="Add event" onAction={()=>setModal('Add event')}/><div className="panel calendar-panel"><div className="panel-head"><div><h3>October 2026</h3><p>Content and production schedule ï¿½ Demo data</p></div><div className="calendar-controls"><button className="btn btn-outline" onClick={()=>toast('Previous month selected in demo.')}>â€¹</button><button className="btn btn-outline" onClick={()=>toast('Today selected in demo.')}>Today</button><button className="btn btn-outline" onClick={()=>toast('Next month selected in demo.')}>â€º</button></div></div><div className="calendar-grid">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><div className="calendar-day head" key={d}>{d}</div>)}{Array.from({length:35},(_,i)=>i).map(i=><div className={`calendar-day ${i<4||i>34?'faded':''}`} key={i}><span>{i<4?27+i:i-3}</span>{[8,15,21,27].includes(i)&&<em className="cal-event pink-event">{i===8?'Product Shoot':i===15?'Reel Post':i===21?'Blog Post':'Client Review'}</em>}{[19,24].includes(i)&&<em className="cal-event orange-event">{i===19?'Influencer Collab':'Exhibition'}</em>}</div>)}</div></div></>;
+ const People = () => (
+  <>
+    <SectionTitle
+      title="Employee Management"
+      desc="Employee directory, workload and secure document vault."
+      action="Add employee"
+      onAction={() => setModal('Add employee')}
+    />
+
+    <div className="toolbar">
+      <div className="search-field">
+        <Search size={15} />
+        <input
+          placeholder="Search employees..."
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+        />
+      </div>
+    </div>
+
+    {employeesLoading && (
+      <div className="empty-state">Loading employees...</div>
+    )}
+
+    {employeesError && (
+      <div className="empty-state">{employeesError}</div>
+    )}
+
+    {!employeesLoading && !employeesError && (
+      <div className="panel">
+        <Table headers={[
+  'Employee',
+  'Job title',
+  'Work email',
+  'Joining date',
+  'Status',
+  'Actions'
+]}>
+          
+{employeeRecords
+  .filter(employee =>
+    [
+      employee.full_name,
+      employee.employee_code,
+      employee.job_title,
+      employee.work_email
+    ].join(' ').toLowerCase().includes(query.toLowerCase())
+  )
+  .map(employee => (
+    <tr key={employee.employee_id}>
+      <td>
+        <div className="client-name">
+          <span className="avatar small-avatar">
+            {employee.full_name
+              ?.split(' ')
+              .map(part => part[0])
+              .join('')
+              .slice(0, 2)}
+          </span>
+          <b>{employee.full_name}</b>
+        </div>
+        <small className="subline">
+          {employee.employee_code || 'No employee code'}
+        </small>
+      </td>
+
+      <td>{employee.job_title || 'â€”'}</td>
+      <td>{employee.work_email || 'â€”'}</td>
+
+      <td>
+        {employee.joining_date
+          ? String(employee.joining_date).slice(0, 10)
+          : 'â€”'}
+      </td>
+
+      <td>
+        <Status>
+          {employee.employment_status?.replaceAll('_', ' ') || 'Unknown'}
+        </Status>
+      </td>
+
+      <td>
+        <div className="action-buttons">
+          <button
+            className="text-btn"
+            onClick={() => {
+  setEditingEmployeeId(employee.employee_id);
+
+  setEmployeeForm({
+    full_name: employee.full_name || '',
+    employee_code: employee.employee_code || '',
+    work_email: employee.work_email || '',
+    phone: employee.phone || '',
+    job_title: employee.job_title || '',
+    custom_job_title: '',
+    department_id: employee.department_id || '',
+    employment_type: employee.employment_type || 'full_time',
+    employment_status: employee.employment_status || 'active',
+    joining_date: employee.joining_date
+      ? String(employee.joining_date).slice(0, 10)
+      : ''
+  });
+
+  setModal('Edit employee');
+}}
+          >
+            Edit
+          </button>
+
+          <button
+            className="text-btn"
+            onClick={async () => {
+              if (!window.confirm(
+                `Delete employee ${employee.full_name}?`
+              )) return;
+
+              try {
+                await deleteEmployee(authToken, employee.employee_id);
+
+                const result = await getEmployees(authToken);
+                setEmployeeRecords(result.employees || []);
+
+                toast('Employee deleted successfully.');
+              } catch (error) {
+                toast(error.message || 'Unable to delete employee.');
+              }
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      </td>
+    </tr>
+  ))}
+
+        </Table>
+
+        {employeeRecords.filter(employee =>
+          [
+            employee.full_name,
+            employee.employee_code,
+            employee.job_title,
+            employee.work_email
+          ].join(' ').toLowerCase().includes(query.toLowerCase())
+        ).length === 0 && (
+          <div className="empty-state">
+            <Users size={24} />
+            <b>No employees found</b>
+            <span>Add an employee or try another search.</span>
+          </div>
+        )}
+      </div>
+    )}
+
+    <p className="helper-note">
+      <CircleAlert size={15} />
+      Employee records are loaded from the connected backend.
+      Document vault integration remains a separate task.
+    </p>
+  </>
+);
+   const Payroll=()=> <><SectionTitle title="Payroll & Compensation" desc="Salary structure, payroll estimates, incentives and payout history."/><div className="kpi-grid three"><KPI icon={Users} label="Total Employees" value="24" sub="Across departments"/><KPI icon={Wallet} label="Monthly Payroll" value="?8,40,000" sub="Illustrative total" color="purple"/><KPI icon={CheckCircle2} label="Paid" value="18" sub="Employees processed" color="cyan"/><KPI icon={CircleAlert} label="Pending" value="4" sub="Awaiting processing" color="pink" alert/><KPI icon={CalendarClock} label="Leave Requests" value="3" sub="Awaiting approval" color="orange"/></div><div className="panel"><div className="panel-head"><div><h3>Payroll payout log</h3><p>Demo figures only â€” not actual payroll records</p></div><button className="btn btn-outline" onClick={()=>toast('Export preview prepared for the demo.')}><Download size={15}/> Export</button></div><Table headers={['Employee','Base salary','Incentives','Deductions','Net pay','Status']}>{[['Priya Sharma','?60,000','?5,000','?2,000','?63,000','Paid'],['Rohit Malhotra','?50,000','?3,000','?1,500','?51,500','Paid'],['Neha Singh','?45,000','?4,000','?0','?49,000','Processing'],['Aman Gupta','?55,000','?5,000','?2,000','?58,000','Pending']].map(r=><tr key={r[0]}>{r.slice(0,5).map(v=><td key={v}>{v}</td>)}<td><Status>{r[5]}</Status></td></tr>)}</Table></div></>;
+ const Attendance=()=> <><SectionTitle title="Attendance & Leave" desc="Review attendance statuses and manage employee leave requests." action="Request leave" onAction={()=>setModal('Request leave')}/><div className="kpi-grid three"><KPI icon={CheckCircle2} label="Present" value="21" sub="Today's demo attendance" color="cyan"/><KPI icon={Clock3} label="Half-day" value="1" sub="Recorded today" color="orange"/><KPI icon={CircleAlert} label="On Leave" value="2" sub="1 request pending" color="pink" alert/></div><div className="panel"><div className="panel-head"><div><h3>Daily attendance</h3><p>25 October 2026 ï¿½ Sample data</p></div></div><Table headers={['Employee','Department','Attendance status','Leave balance','Action']}>{[['Priya Sharma','Design / Editing','Present','8 days'],['Rohit Malhotra','Video Editing','On Shoot / Field Work','6 days'],['Neha Singh','Social Media','On Leave','10 days'],['Aman Gupta','Performance Marketing','Half-day','5 days']].map(r=><tr key={r[0]}><td><b>{r[0]}</b></td><td>{r[1]}</td><td><Status>{r[2]}</Status></td><td>{r[3]}</td><td><button className="text-btn" onClick={()=>toast(`Attendance record for ${r[0]} opened.`)}>View record</button></td></tr>)}</Table></div><div className="panel"><div className="panel-head"><div><h3>Leave requests</h3><p>Manager approval workflow</p></div></div><Table headers={['Employee','Leave dates','Reason','Status','Decision']}>{[['Neha Singh','27â€“28 Oct','Personal','Pending'],['Aman Gupta','30 Oct','Medical appointment','Pending'],['Priya Sharma','4 Nov','Family event','Approved']].map(r=><tr key={r[0]}>{r.map(v=><td key={v}>{v==='Pending'||v==='Approved'?<Status>{v}</Status>:v}</td>)}<td><button className="text-btn" onClick={()=>toast('Approval action is a prototype interaction.')}>Review</button></td></tr>)}</Table></div></>;
+
+ const handleResumePreview = async (resume) => {
+  if (resume.mime_type !== 'application/pdf') {
+    toast('Only PDF files can be previewed. Please download this file.');
+    return;
+  }
+
+  try {
+    const blob = await getResumePreview(authToken, resume.resume_id);
+    const url = URL.createObjectURL(blob);
+
+    setResumePreviewUrl((previousUrl) => {
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      return url;
+    });
+  } catch (error) {
+    toast(error.message || 'Unable to preview resume.');
+  }
+};
+
+const handleResumeDownload = async (resume) => {
+  try {
+    const blob = await downloadResume(authToken, resume.resume_id);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+
+    link.href = url;
+    link.download = resume.original_filename || 'resume';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Resume download started.');
+  } catch (error) {
+    toast(error.message || 'Unable to download resume.');
+  }
+};
+const loadResumeTrash = async () => {
+  setResumeTrashLoading(true);
+  setResumeTrashError('');
+
+  try {
+    const result = await getResumeTrash(authToken);
+    setResumeTrashRecords(result.resumes || []);
+  } catch (error) {
+    setResumeTrashError(error.message || 'Unable to load Resume Trash.');
+  } finally {
+    setResumeTrashLoading(false);
+  }
+};
+
+const handleResumeDelete = async (resume) => {
+  const confirmed = window.confirm(
+    `Move "${resume.original_filename}" to Trash?`
+  );
+
+  if (!confirmed) return;
+
+  try {
+    await deleteResume(authToken, resume.resume_id);
+    const result = await getCandidateResumes(authToken, selectedCandidate.id);
+    setResumeRecords(result.resumes || []);
+
+    if (showResumeTrash) await loadResumeTrash();
+
+    toast('Resume moved to Trash successfully.');
+  } catch (error) {
+    toast(error.message || 'Unable to move resume to Trash.');
+  }
+};
+
+const handleResumeRestore = async (resume) => {
+  try {
+    await restoreResume(authToken, resume.resume_id);
+    await loadResumeTrash();
+
+    const result = await getCandidateResumes(authToken, selectedCandidate.id);
+    setResumeRecords(result.resumes || []);
+
+    toast('Resume restored successfully.');
+  } catch (error) {
+    toast(error.message || 'Unable to restore resume.');
+  }
+};
+ const Recruitment=()=> <><SectionTitle title="Recruitment & Resume Management" desc="Source candidates, manage resumes and track hiring from application to offer." action="Add candidate" onAction={()=>{setCandidateForm({name:'',role:'',experience:'',ctc:'',source:'LinkedIn',status:'New',skills:'',email:'',phone:''});setUploadedResume(null);setModal('Add candidate')}}/>
+ <div className="panel-head">
+  <button
+    className="btn btn-outline"
+    onClick={async () => {
+      await loadArchivedCandidates();
+      setShowArchivedCandidates(true);
+    }}
+  >
+    Archived Candidates ({archivedCandidates.length})
+  </button>
+</div>
+
+{showArchivedCandidates && (
+  <div className="panel" style={{ width: '100%', gridColumn: '1 / -1' }}>
+    <div className="panel-head">
+      <div>
+        <h3>Archived Candidates</h3>
+        <p>Review archived records and restore candidates when required.</p>
+      </div>
+      <button
+        className="btn btn-outline"
+        onClick={() => setShowArchivedCandidates(false)}
+      >
+        Back to Active Candidates
+      </button>
+    </div>
+
+    <div className="toolbar inner-toolbar">
+      <div className="search-field">
+        <Search size={15} />
+        <input
+          value={archivedSearch}
+          onChange={e => setArchivedSearch(e.target.value)}
+          placeholder="Search archived candidates..."
+        />
+      </div>
+    </div>
+
+    <Table headers={['Candidate', 'Role', 'Email', 'Archived On', 'Action']}>
+      {archivedCandidates
+        .filter(c =>
+          `${c.full_name || ''} ${c.email || ''} ${c.applied_for || ''}`
+            .toLowerCase()
+            .includes(archivedSearch.toLowerCase())
+        )
+        .map(c => (
+          <tr key={c.candidate_id}>
+            <td><b>{c.full_name}</b></td>
+            <td>{c.current_job_title || c.applied_for || '-'}</td>
+            <td>{c.email || '-'}</td>
+            <td>
+              {c.archived_at
+                ? new Date(c.archived_at).toLocaleDateString()
+                : '-'}
+            </td>
+            <td>
+              <button
+                className="btn btn-outline"
+                onClick={async () => {
+                  if (!window.confirm(`Restore ${c.full_name}?`)) return;
+
+                  try {
+                    await restoreCandidate(authToken, c.candidate_id);
+                    const result = await getCandidates(authToken);
+
+                    const sourceMap = {
+                      linkedin: 'LinkedIn',
+                      indeed: 'Indeed',
+                      workindia: 'WorkIndia',
+                      hirect: 'Hirect',
+                      referral: 'Referral',
+                      website: 'Direct application',
+                      other: 'Other'
+                    };
+
+                    const statusMap = {
+                      new_application: 'New',
+                      screened: 'Screened',
+                      shortlisted: 'Shortlisted',
+                      interview_scheduled: 'Interview',
+                      trial_task_assigned: 'Trial Task',
+                      offer_extended: 'Offer',
+                      hired: 'Hired',
+                      rejected: 'Rejected'
+                    };
+
+                    setCandidateRecords((result.candidates || []).map(candidate => ({
+                      ...candidate,
+                      id: candidate.candidate_id,
+                      name: candidate.full_name || '',
+                      role: candidate.current_job_title || candidate.applied_for || '',
+                      experience: candidate.experience_years != null
+                        ? `${candidate.experience_years} yrs` : '',
+                      ctc: candidate.expected_ctc != null
+                        ? String(candidate.expected_ctc) : '',
+                      skills: candidate.core_skills || '',
+                      source: sourceMap[candidate.source_platform] || 'Other',
+                      status: statusMap[candidate.hiring_status] || 'New'
+                    })));
+
+                    await loadArchivedCandidates();
+                    toast('Candidate restored successfully.');
+                  } catch (error) {
+                    toast(error.message || 'Unable to restore candidate.');
+                  }
+                }}
+              >
+                Restore
+              </button>
+            </td>
+          </tr>
+        ))}
+    </Table>
+
+    {archivedCandidates.length === 0 && (
+      <div className="empty-state">
+        <b>No archived candidates found</b>
+      </div>
+    )}
+  </div>
+)}
+
+ <div className="source-cards">
+  {['All sources','WorkIndia','Indeed','LinkedIn','Hirect'].map(s=>{const count=s==='All sources'?candidateRecords.length:candidateRecords.filter(c=>c.source===s).length;return <button key={s} className={`source-card ${candidateSource===s?'selected':''}`} onClick={()=>setCandidateSource(s)}><span className="source-icon"><BriefcaseBusiness size={17}/></span><b>{count}</b><small>{s==='All sources'?'All platforms':s}</small><em>{s==='All sources'?'Candidates':'Applications'}</em></button>})}</div><div className="kpi-grid three"><KPI icon={FileText} label="Resumes Available" value={candidateRecords.length} sub="Candidate records"/><KPI icon={CheckCircle2} label="Screened" value={candidateRecords.filter(c=>['Shortlisted','Interview','Trial Task','Offer','Hired'].includes(c.status)).length} sub="Ready for next stage" color="cyan"/><KPI icon={CalendarDays} label="Interviews Scheduled" value={candidateRecords.filter(c=>c.status==='Interview').length} sub="Candidates in interview" color="orange"/><KPI icon={ListTodo} label="Trial Tasks" value={candidateRecords.filter(c=>c.status==='Trial Task').length} sub="Assigned to candidates" color="purple"/><KPI icon={Wallet} label="Offers Extended" value={candidateRecords.filter(c=>c.status==='Offer').length} sub="Awaiting response" color="pink"/></div><div className="panel"><div className="panel-head"><div><h3>Candidate database</h3><p>Search resumes by candidate, role, skill, email or source.</p></div><button className="btn btn-outline" onClick={()=>{setCandidateForm({name:'',role:'',experience:'',ctc:'',source:'LinkedIn',status:'New',skills:'',email:'',phone:''});setUploadedResume(null);setModal('Upload resume')}}><Upload size={15}/> Upload resume</button></div><div className="toolbar inner-toolbar"><div className="search-field"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search name, skills, email or keywordsâ€¦"/></div><select value={candidateSource} onChange={e=>setCandidateSource(e.target.value)}><option>All sources</option><option>WorkIndia</option><option>Indeed</option><option>LinkedIn</option><option>Hirect</option></select><select value={candidateStatus} onChange={e=>setCandidateStatus(e.target.value)}><option>All statuses</option><option>New</option><option>Shortlisted</option><option>Interview</option><option>Trial Task</option><option>Offer</option><option>Hired</option><option>Rejected</option></select></div><div className="recruitment-layout"><div className="candidate-table"><Table headers={['Candidate','Role','Experience','Expected CTC','Source','Stage','Resume','Actions']}>{filteredCandidates.map(c=><tr key={c.id||c.email||c.name} className={selectedCandidate.name===c.name?'row-selected':''} onClick={()=>setSelectedCandidate(c)}><td><b>{c.name}</b><small className="subline">{c.email||'Email not provided'}</small></td><td>{c.role}</td><td>{c.experience}</td><td>{c.ctc}</td><td><span className="source-label">{c.source}</span></td>
+<td>
+  <select
+    aria-label={`Hiring stage for ${c.name}`}
+    className="candidate-stage-select"
+    value={c.status}
+    onClick={(e) => e.stopPropagation()}
+    onChange={async (e) => {
+      const newStatus = e.target.value;
+
+      const statusMap = {
+        New: 'new_application',
+        Screened: 'screened',
+        Shortlisted: 'shortlisted',
+        Interview: 'interview_scheduled',
+        'Trial Task': 'trial_task_assigned',
+        Offer: 'offer_extended',
+        Hired: 'hired',
+        Rejected: 'rejected',
+      };
+
+      const sourceDisplayMap = {
+  linkedin: 'LinkedIn',
+  indeed: 'Indeed',
+  workindia: 'WorkIndia',
+  hirect: 'Hirect',
+  referral: 'Referral',
+  website: 'Direct application',
+  other: 'Other'
+};
+
+const statusDisplayMap = {
+  new_application: 'New',
+  screened: 'Screened',
+  shortlisted: 'Shortlisted',
+  interview_scheduled: 'Interview',
+  trial_task_assigned: 'Trial Task',
+  offer_extended: 'Offer',
+  hired: 'Hired',
+  rejected: 'Rejected'
+};
+
+      try {
+        await updateCandidate(authToken, c.id, {
+          hiring_status: statusMap[newStatus],
+        });
+
+        const updated = { ...c, status: newStatus };
+
+        setCandidateRecords((old) =>
+          old.map((item) => item.id === c.id ? updated : item)
+        );
+
+        setSelectedCandidate((old) =>
+          old?.id === c.id ? updated : old
+        );
+
+        toast(`${c.name} moved to ${newStatus} successfully.`);
+      } catch (error) {
+        console.error(error);
+        toast(error.message || 'Unable to update candidate stage.');
+      }
+    }}
+  >
+    {['New', 'Screened', 'Shortlisted', 'Interview', 'Trial Task', 'Offer', 'Hired', 'Rejected'].map((stage) => (
+      <option key={stage} value={stage}>{stage}</option>
+    ))}
+  </select>
+</td>
+<td>
+  <button
+    className="icon-btn"
+    title="Preview resume"
+    onClick={e => {
+      e.stopPropagation();
+      setSelectedCandidate(c);
+      setModal('Resume preview');
+    }}
+  >
+    <FileText size={17}/>
+  </button>
+</td>
+<td>
+  <button
+    className="text-btn"
+    onClick={async e => {
+      e.stopPropagation();
+
+      if (!window.confirm(`Archive candidate ${c.name}?`)) return;
+
+      try {
+        await archiveCandidate(authToken, c.id);
+        setCandidateRecords(prev => prev.filter(item => item.id !== c.id));
+
+        if (selectedCandidate.id === c.id) {
+          setSelectedCandidate(
+            candidateRecords.find(item => item.id !== c.id) || {
+              name: 'No candidate selected',
+              role: '',
+              experience: '',
+              ctc: '',
+              source: '',
+              status: '',
+              skills: '',
+              email: '',
+              phone: ''
+            }
+          );
+        }
+
+        toast('Candidate archived successfully.');
+      } catch (error) {
+        toast(error.message || 'Unable to archive candidate.');
+      }
+    }}
+  >
+    Archive
+  </button>
+</td></tr>)}</Table>{filteredCandidates.length===0&&<div className="empty-state"><FileText size={24}/><b>No candidates found</b><span>Try another search or source filter, or add a candidate.</span><button className="btn btn-outline" onClick={()=>{setQuery('');setCandidateSource('All sources');setCandidateStatus('All statuses')}}>Clear filters</button></div>}</div><div className="resume-preview"><div className="resume-head"><div><FileText size={18}/><b>Resume preview</b></div><button className="icon-btn" onClick={()=>setModal('Resume preview')} aria-label="Open full resume preview"><Eye size={16}/></button></div><div className="resume-person"><div className="avatar large-avatar">{selectedCandidate.name.split(' ').map(x=>x[0]).join('').slice(0,2)}</div><h3>{selectedCandidate.name}</h3><p>{selectedCandidate.role}</p></div><div className="resume-meta"><span><BriefcaseBusiness size={14}/>{selectedCandidate.experience}</span><span><Wallet size={14}/>{selectedCandidate.ctc} expected</span><span><Users size={14}/>{selectedCandidate.source}</span><span><FileText size={14}/>{selectedCandidate.resumeName||'Sample resume record'}</span><span><CheckCircle2 size={14}/>Stage: {selectedCandidate.status}</span></div><div className="resume-contact"><p>{selectedCandidate.email}</p><p>{selectedCandidate.phone}</p></div><h4>Core skills</h4><div className="skill-tags">{(selectedCandidate.skills||'Skills not provided').split(',').map(s=><span key={s}>{s.trim()}</span>)}</div><div className="resume-history">
+  <h4>Uploaded resume history</h4>
+  <button className="btn btn-outline" onClick={async () => {
+    const next = !showResumeTrash;
+    setShowResumeTrash(next);
+    if (next) await loadResumeTrash();
+  }}>
+    <Trash2 size={14}/> {showResumeTrash ? 'Hide Trash' : 'View Resume Trash'}
+  </button>
+  {showResumeTrash && (
+    <div className="resume-trash-panel">
+      <h4>Deleted resumes</h4>
+      {resumeTrashLoading && <p className="muted">Loading Trash...</p>}
+      {resumeTrashError && <p className="error-text">{resumeTrashError}</p>}
+      {!resumeTrashLoading && !resumeTrashError && resumeTrashRecords.length === 0 && <p className="muted">Trash is empty.</p>}
+      {resumeTrashRecords.map((resume) => (
+        <div className="resume-history-item" key={resume.resume_id}>
+          <div>
+            <b>{resume.original_filename}</b>
+            <small>Deleted: {resume.deleted_at ? new Date(resume.deleted_at).toLocaleDateString() : 'Date unavailable'}</small>
+          </div>
+          <button className="btn btn-outline" onClick={() => handleResumeRestore(resume)}>
+            Restore
+          </button>
+        </div>
+      ))}
+    </div>
+  )}
+
+  {resumeLoading && <p className="muted">Loading resume history...</p>}
+
+  {resumeError && <p className="error-text">{resumeError}</p>}
+
+  {!resumeLoading && !resumeError && resumeRecords.length === 0 && (
+    <p className="muted">No resume files uploaded for this candidate.</p>
+  )}
+
+  {resumeRecords.map((resume) => (
+    <div className="resume-history-item" key={resume.resume_id}>
+      <div>
+        <b>{resume.original_filename}</b>
+        {resume.is_current && <span className="status-badge">Current</span>}
+        <small>
+          {(Number(resume.file_size_bytes) / 1024).toFixed(1)} KB
+          {' · '}
+          {new Date(resume.uploaded_at).toLocaleDateString()}
+        </small>
+      </div>
+
+      <div className="resume-actions">
+        <button
+          className="btn btn-outline"
+          onClick={() => handleResumePreview(resume)}
+          disabled={resume.mime_type !== 'application/pdf'}
+          title={resume.mime_type !== 'application/pdf' ? 'PDF preview only' : 'Preview PDF'}
+        >
+          <Eye size={14}/> Preview
+        </button>
+
+        <button
+          className="btn btn-outline"
+          onClick={() => handleResumeDownload(resume)}
+        >
+          <Download size={14}/> Download
+        </button>
+      </div>
+    </div>
+  ))}
+
+  {resumePreviewUrl && (
+    <iframe
+      title="Server-stored candidate resume"
+      src={resumePreviewUrl}
+      className="resume-inline-pdf"
+    />
+  )}
+</div></div></div></div>
+
+<div className="panel pipeline-panel">
+  <div className="panel-head">
+    <div>
+      <h3>Hiring pipeline</h3>
+      <p>Live counts based on candidate records.</p>
+    </div>
+  </div>
+
+  <div className="pipeline">
+    {[
+      ['New Applications', ['New']],
+      ['Screened / Shortlisted', ['Shortlisted']],
+      ['Interview Scheduled', ['Interview']],
+      ['Trial Task Assigned', ['Trial Task']],
+      ['Offer Extended', ['Offer']],
+      ['Hired / Rejected', ['Hired', 'Rejected']]
+    ].map(([label, stages]) => {
+      const n = candidateRecords.filter(c => stages.includes(c.status)).length;
+
+      return (
+        <div key={label}>
+          <span>{label}</span>
+          <b>{n}</b>
+          <div className="pipeline-bar">
+            <i style={{
+              width: `${candidateRecords.length
+                ? Math.min(100, n / candidateRecords.length * 100)
+                : 0}%`
+            }} />
+          </div>
+        </div>
+      );
+    })}
+  </div>
+</div>
+
+<p className="helper-note">
+  <CircleAlert size={15}/>
+  Candidate records and stage changes work in this browser session.
+  External platform syncs require approved APIs or authorized imports.
+  Automatic resume parsing and secure server storage remain future implementation tasks.
+</p></>;
+ const Influencers=()=> <><SectionTitle title="Influencer & Creator Intelligence" desc="Discover creators, compare rates and track campaign deliverables." action="Add influencer" onAction={()=>setModal('Add influencer')}/><div className="kpi-grid three"><KPI icon={Users} label="Creators Tracked" value="42" sub="Across selected niches"/><KPI icon={Megaphone} label="Active Campaigns" value="12" sub="Creator activations" color="purple"/><KPI icon={ChartNoAxesCombined} label="Avg. Engagement" value="4.8%" sub="Illustrative average" color="cyan"/><KPI icon={Camera} label="Reels Reach" value="4.2M" sub="Combined sample reach" color="orange"/></div><div className="toolbar"><div className="search-field"><Search size={15}/><input placeholder="Search handle, niche or locationâ€¦" value={query} onChange={e=>setQuery(e.target.value)}/></div><select><option>All categories</option><option>Fashion</option><option>Food</option><option>Fitness</option><option>Travel</option></select><select><option>All locations</option><option>Mumbai</option><option>Pune</option></select></div><div className="panel"><Table headers={['Creator profile','Category','Location','Followers','Engagement','Rate / Reel','Outreach status']}>{creators.filter(c=>`${c.handle} ${c.category} ${c.location}`.toLowerCase().includes(query.toLowerCase())).map(c=><tr key={c.handle}><td><b>{c.handle}</b></td><td>{c.category}</td><td>{c.location}</td><td>{c.followers}</td><td>{c.er}</td><td>{c.rate}</td><td><Status>{c.status}</Status></td></tr>)}</Table></div><div className="panel"><div className="panel-head"><div><h3>Campaign deliverables</h3><p>Track creator outreach through posting and payout.</p></div></div><div className="pipeline">{[['Contacted',6],['Negotiating',3],['Confirmed',2],['Shoot Done',2],['Posted',4],['Paid',8]].map(([s,n])=><div key={s}><span>{s}</span><b>{n}</b><div className="pipeline-bar"><i style={{width:`${n/8*100}%`}}/></div></div>)}</div></div></>;
+ const Reports=()=> <><SectionTitle title="Reports & Analytics" desc="Operational summaries for leadership review."/><div className="kpi-grid three"><KPI icon={ChartNoAxesCombined} label="Active Campaigns" value="27" sub="Across service lines"/><KPI icon={IndianRupee} label="Agency Fees Collected" value="?5.2L" sub="Illustrative data" color="cyan"/><KPI icon={Users} label="Active Clients" value="18" sub="Client portfolio" color="purple"/></div><div className="panel"><div className="panel-head"><div><h3>Reporting workspace</h3><p>Choose a report to preview its structure.</p></div></div><div className="report-grid">{[['Revenue report','Retainers, collections, pending fees and client direct spend'],['Campaign performance','Campaign counts, service mix and task delivery'],['Hiring report','Sources, pipeline conversion and open roles'],['Influencer report','Reach, engagement, rates and deliverables'],['People report','Workload, attendance and leave overview'],['Client report','Retainers, onboarding and account status']].map(([t,d])=><button className="report-card" key={t} onClick={()=>toast(`${t}: demo report selected.`)}><ChartNoAxesCombined size={20}/><b>{t}</b><small>{d}</small><span>Open report <ArrowUpRight size={14}/></span></button>)}</div></div></>;
+ const SettingsPage=()=> <><SectionTitle title="Settings & Access" desc="Prototype of role-based navigation and application preferences."/><div className="panel settings-list">{[['Admin / Leadership','Full financial and client visibility'],['HR Manager','Payroll, employee records and candidate pipeline'],['Media Leads','Influencer hub and campaign deliverables'],['Employees','Assigned daily tasks and attendance']].map(([r,d])=><div className="setting-row" key={r}><div className="setting-icon"><Settings size={18}/></div><div><b>{r}</b><small>{d}</small></div><Status>Planned RBAC</Status></div>)}</div><p className="helper-note"><CircleAlert size={15}/> Role permissions and encryption are design placeholders here. They must be implemented and tested before production.</p></>;
+ const AddModal=()=> {
+  const isClientModal=modal==='Add client'||modal==='Edit client';
+  const isRetainerModal = modal === 'Add retainer'||modal==='Edit retainer';
+  const isEmployeeModal = modal === 'Add employee' || modal === 'Edit employee';
+  const isCandidateModal =
+  modal === 'Add candidate' ||
+  modal === 'Upload resume' ||
+  modal === 'Edit candidate';
+  const isResumePreview=modal==='Resume preview';
+  const updateCandidateField=(key,value)=>setCandidateForm(old=>({...old,[key]:value}));
+  const onResumePick=e=>{const file=e.target.files?.[0];if(!file)return;const ext=file.name.split('.').pop().toLowerCase();if(!['pdf','doc','docx'].includes(ext)){toast('Choose a PDF, DOC or DOCX file.');e.target.value='';return;}const url=URL.createObjectURL(file);setUploadedResume({file,url,type:file.type||ext});toast('Resume selected. Complete candidate details and save to add it to this session.');};
+
+  
+  const saveClient = async () => {
+    if (!clientForm.client_name.trim()) {
+      toast('Client name is required.');
+      return;
+    }
+    try {
+      const payload = {
+        ...clientForm,
+        client_name: clientForm.client_name.trim(),
+        company_name: clientForm.company_name.trim() || null,
+        contact_person: clientForm.contact_person.trim() || null,
+        email: clientForm.email.trim() || null,
+        phone: clientForm.phone.trim() || null,
+        industry: clientForm.industry.trim() || null,
+        notes: clientForm.notes.trim() || null
+      };
+      if (editingClientId) {
+        await updateClient(authToken, editingClientId, payload);
+      } else {
+        await createClient(authToken, payload);
+      }
+      await refreshClients();
+      setEditingClientId(null);
+      setClientForm({client_name:'',company_name:'',contact_person:'',email:'',phone:'',industry:'',status:'prospect',notes:''});
+      setModal('');
+      toast(editingClientId ? 'Client updated successfully.' : 'Client saved successfully.');
+    } catch (error) {
+      toast(error.message || 'Unable to save client.');
+    }
+  };
+
+  const saveRetainer = async () => {
+  if (!retainerForm.client_id) {
+    toast('Please select a client.');
+    return;
+  }
+
+  if (!retainerForm.retainer_name.trim()) {
+    toast('Retainer name is required.');
+    return;
+  }
+
+  try {
+    const payload = {
+      ...retainerForm,
+      client_id: String(retainerForm.client_id),
+      fee_amount: retainerForm.fee_amount === ''
+        ? null
+        : retainerForm.fee_amount,
+      start_date: retainerForm.start_date || null,
+      end_date: retainerForm.end_date || null,
+      notes: retainerForm.notes.trim() || null
+    };
+
+    if (editingRetainerId) {
+      await updateRetainer(authToken, editingRetainerId, payload);
+    } else {
+      await createRetainer(authToken, payload);
+    }
+    await refreshRetainers();
+
+    setRetainerForm({
+      client_id: '',
+      retainer_name: '',
+      fee_amount: '',
+      currency: 'INR',
+      billing_frequency: 'monthly',
+      start_date: '',
+      end_date: '',
+      status: 'pending',
+      notes: ''
+    });
+
+    const wasEditing = Boolean(editingRetainerId);
+    setEditingRetainerId(null);
+    setClientRetainerTab('retainers');
+    setModal('');
+    toast(wasEditing ? 'Retainer updated successfully.' : 'Retainer saved successfully.');
+  } catch (error) {
+    toast(error.message || 'Unable to save retainer.');
+  }
+};
+
+
+const saveEmployee = async () => {
+  if (!employeeForm.full_name.trim()) {
+    toast('Employee name is required.');
+    return;
+  }
+
+  const finalJobTitle =
+    employeeForm.job_title === 'Other / Custom Role'
+      ? employeeForm.custom_job_title.trim()
+      : employeeForm.job_title.trim();
+
+  if (!finalJobTitle) {
+    toast('Please select or enter a job title.');
+    return;
+  }
+
+  try {
+    const payload = {
+      full_name: employeeForm.full_name.trim(),
+      employee_code: employeeForm.employee_code.trim() || null,
+      work_email: employeeForm.work_email.trim() || null,
+      phone: employeeForm.phone.trim() || null,
+      job_title: finalJobTitle,
+      department_id: employeeForm.department_id || null,
+      employment_type: employeeForm.employment_type,
+      employment_status: employeeForm.employment_status,
+      joining_date: employeeForm.joining_date || null
+    };
+
+    if (editingEmployeeId) {
+      await updateEmployee(authToken, editingEmployeeId, payload);
+    } else {
+      await createEmployee(authToken, payload);
+    }
+
+    const result = await getEmployees(authToken);
+    setEmployeeRecords(result.employees || []);
+
+    setEmployeeForm({
+      full_name: '',
+      employee_code: '',
+      work_email: '',
+      phone: '',
+      job_title: '',
+      custom_job_title: '',
+      department_id: '',
+      employment_type: 'full_time',
+      employment_status: 'active',
+      joining_date: ''
+    });
+
+    const wasEditing = Boolean(editingEmployeeId);
+    setEditingEmployeeId(null);
+    setModal('');
+
+    toast(
+      wasEditing
+        ? 'Employee updated successfully.'
+        : 'Employee added successfully.'
+    );
+  } catch (error) {
+    toast(error.message || 'Unable to save employee.');
+  }
+};
+
+  
+const saveCandidate = async () => {
+  if (!candidateForm.name.trim() || !candidateForm.role.trim()) {
+    toast('Enter the candidate name and role.');
+    return;
+  }
+
+  if (modal === 'Upload resume' && !uploadedResume) {
+    toast('Choose a resume file first.');
+    return;
+  }
+
+  const sourceMap = {
+    LinkedIn: 'linkedin',
+    Indeed: 'indeed',
+    WorkIndia: 'workindia',
+    Hirect: 'hirect',
+    Referral: 'referral',
+    'Direct application': 'website'
+  };
+
+  const statusMap = {
+    New: 'new_application',
+    Screened: 'screened',
+    Shortlisted: 'shortlisted',
+    Interview: 'interview_scheduled',
+    'Trial Task': 'trial_task_assigned',
+    Offer: 'offer_extended',
+    Hired: 'hired',
+    Rejected: 'rejected'
+  };
+
+  const sourceDisplayMap = {
+    linkedin: 'LinkedIn',
+    indeed: 'Indeed',
+    workindia: 'WorkIndia',
+    hirect: 'Hirect',
+    referral: 'Referral',
+    website: 'Direct application',
+    other: 'Other'
+  };
+
+  const statusDisplayMap = {
+    new_application: 'New',
+    screened: 'Screened',
+    shortlisted: 'Shortlisted',
+    interview_scheduled: 'Interview',
+    trial_task_assigned: 'Trial Task',
+    offer_extended: 'Offer',
+    hired: 'Hired',
+    rejected: 'Rejected'
+  };
+
+  try {
+    const payload = {
+      full_name: candidateForm.name.trim(),
+      current_job_title: candidateForm.role.trim(),
+      applied_for: candidateForm.role.trim(),
+      experience_years: candidateForm.experience
+        ? Number.parseFloat(candidateForm.experience)
+        : null,
+      expected_ctc: candidateForm.ctc
+        ? Number.parseFloat(candidateForm.ctc.replace(/[^\d.]/g, ''))
+        : null,
+      currency: 'INR',
+      core_skills: candidateForm.skills.trim(),
+      email: candidateForm.email.trim() || null,
+      phone: candidateForm.phone.trim() || null,
+      source_platform: sourceMap[candidateForm.source] || 'other',
+      hiring_status: statusMap[candidateForm.status] || 'new_application'
+    };
+
+    let candidateId;
+
+    if (modal === 'Edit candidate') {
+      await updateCandidate(authToken, selectedCandidate.id, payload);
+      candidateId = selectedCandidate.id;
+    } else {
+      const created = await createCandidate(authToken, payload);
+      candidateId = created.candidate?.candidate_id;
+
+      if (!candidateId) {
+        throw new Error('Candidate was created, but the API did not return its ID.');
+      }
+    }
+
+    let resumeUploadError = null;
+
+    if (uploadedResume?.file) {
+      try {
+        await uploadCandidateResume(authToken, candidateId, uploadedResume.file);
+      } catch (error) {
+        console.error('Resume upload failed:', error);
+        resumeUploadError = error.message || 'Resume upload failed.';
+      }
+    }
+
+    const result = await getCandidates(authToken);
+
+    const mappedCandidates = (result.candidates || []).map(candidate => ({
+      ...candidate,
+      id: candidate.candidate_id,
+      name: candidate.full_name || '',
+      role: candidate.current_job_title || candidate.applied_for || '',
+      experience: candidate.experience_years != null
+        ? `${candidate.experience_years} yrs`
+        : '',
+      ctc: candidate.expected_ctc != null
+        ? String(candidate.expected_ctc)
+        : '',
+      skills: candidate.core_skills || '',
+      source: sourceDisplayMap[candidate.source_platform] || 'Other',
+      status: statusDisplayMap[candidate.hiring_status] || 'New'
+    }));
+
+    setCandidateRecords(mappedCandidates);
+    setCandidateSource('All sources');
+    setCandidateStatus('All statuses');
+    setQuery('');
+    setActive('Recruitment & Resumes');
+    setModal('');
+
+    if (uploadedResume?.url) {
+      URL.revokeObjectURL(uploadedResume.url);
+    }
+    setUploadedResume(null);
+
+    if (resumeUploadError) {
+      toast(`Candidate saved, but resume upload failed: ${resumeUploadError}`);
+    } else {
+      toast(uploadedResume
+        ? 'Candidate and resume saved successfully.'
+        : 'Candidate saved successfully to the database.');
+    }
+  } catch (error) {
+    console.error('Candidate save failed:', error);
+    toast(error.message || 'Unable to save candidate.');
+  }
+};
+
+
+  return <div className="modal-backdrop" onClick={()=>setModal('')}><div className={`modal ${isCandidateModal?'candidate-modal':''}`} onClick={e=>e.stopPropagation()}><div className="modal-head"><div><h2>{modal}</h2><p>{isResumePreview
+  ? 'Candidate details and attached resume preview.'
+  : isRetainerModal
+  ? 'Create and manage client retainer contracts.'
+  : isCandidateModal
+  ? 'Enter candidate details and optionally attach a resume.'
+  : 'Prototype interaction using demo data.'}</p></div><button className="icon-btn" onClick={()=>setModal('')} aria-label="Close modal"><X size={18}/></button></div>{isClientModal?<><div className="form-grid candidate-form-grid"><label>Client name *<input value={clientForm.client_name} onChange={e=>setClientForm(old=>({...old,client_name:e.target.value}))} placeholder="e.g. Brandorra Client" autoFocus/></label><label>Company name<input value={clientForm.company_name} onChange={e=>setClientForm(old=>({...old,company_name:e.target.value}))} placeholder="Registered company name"/></label><label>Contact person<input value={clientForm.contact_person} onChange={e=>setClientForm(old=>({...old,contact_person:e.target.value}))} placeholder="Primary contact"/></label><label>Email<input type="email" value={clientForm.email} onChange={e=>setClientForm(old=>({...old,email:e.target.value}))} placeholder="contact@example.com"/></label><label>Phone<input value={clientForm.phone} onChange={e=>setClientForm(old=>({...old,phone:e.target.value}))} placeholder="Phone number"/></label><label>Industry<input value={clientForm.industry} onChange={e=>setClientForm(old=>({...old,industry:e.target.value}))} placeholder="e.g. Retail, Healthcare"/></label><label>Client status<select value={clientForm.status} onChange={e=>setClientForm(old=>({...old,status:e.target.value}))}><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label><label className="full-form-field">Notes<textarea value={clientForm.notes} onChange={e=>setClientForm(old=>({...old,notes:e.target.value}))} placeholder="Additional client details"/></label></div><div className="modal-actions"><button className="btn btn-outline" onClick={()=>setModal('')}>Cancel</button><button className="btn btn-primary" onClick={saveClient}><CheckCircle2 size={15}/> {editingClientId ? 'Update client' : 'Save client'}</button>
+</div></>:isRetainerModal?<>
+
+<div className="form-grid candidate-form-grid">
+
+  <label>
+    Client *
+    <select
+      value={retainerForm.client_id}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        client_id: e.target.value
+      }))}
+    >
+      <option value="">Select existing client</option>
+      {clientRecords.map(client => (
+        <option key={client.client_id} value={client.client_id}>
+          {client.client_name}
+        </option>
+      ))}
+    </select>
+  </label>
+
+  <label>
+    Retainer name *
+    <input
+      value={retainerForm.retainer_name}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        retainer_name: e.target.value
+      }))}
+      placeholder="e.g. Monthly Digital Marketing"
+    />
+  </label>
+
+  <label>
+    Fee amount
+    <input
+      type="number"
+      min="0"
+      step="0.01"
+      value={retainerForm.fee_amount}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        fee_amount: e.target.value
+      }))}
+      placeholder="Enter contract fee"
+    />
+  </label>
+
+  <label>
+    Currency
+    <input
+      maxLength="3"
+      value={retainerForm.currency}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        currency: e.target.value.toUpperCase()
+      }))}
+    />
+  </label>
+
+  <label>
+    Billing frequency
+    <select
+      value={retainerForm.billing_frequency}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        billing_frequency: e.target.value
+      }))}
+    >
+      <option value="weekly">Weekly</option>
+      <option value="monthly">Monthly</option>
+      <option value="quarterly">Quarterly</option>
+      <option value="annually">Annually</option>
+      <option value="one_time">One-time</option>
+    </select>
+  </label>
+
+  <label>
+    Start date
+    <input
+      type="date"
+      value={retainerForm.start_date}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        start_date: e.target.value
+      }))}
+    />
+  </label>
+
+  <label>
+    End date
+    <input
+      type="date"
+      value={retainerForm.end_date}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        end_date: e.target.value
+      }))}
+    />
+  </label>
+
+  <label>
+    Status
+    <select
+      value={retainerForm.status}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        status: e.target.value
+      }))}
+    >
+      <option value="pending">Pending</option>
+      <option value="active">Active</option>
+      <option value="paused">Paused</option>
+      <option value="completed">Completed</option>
+      <option value="cancelled">Cancelled</option>
+    </select>
+  </label>
+
+  <label className="full-form-field">
+    Notes
+    <textarea
+      value={retainerForm.notes}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        notes: e.target.value
+      }))}
+      placeholder="Additional contract details"
+    />
+  </label>
+
+</div>
+
+{clientRecords.length === 0 && (
+  <p className="helper-note">
+    No saved clients are available. Add a client before creating a retainer.
+  </p>
+)}
+
+<div className="modal-actions">
+  <button
+    className="btn btn-outline"
+    onClick={() => setModal('')}
+  >
+    Cancel
+  </button>
+
+  <button
+    className="btn btn-primary"
+    onClick={saveRetainer}
+    disabled={clientRecords.length === 0}
+  >
+    <CheckCircle2 size={15}/> {editingRetainerId ? 'Update retainer' : 'Save retainer'}
+  </button>
+</div>
+
+
+</>:isEmployeeModal?<><div className="form-grid candidate-form-grid">
+  <label>Full name *
+    <input value={employeeForm.full_name} onChange={e => setEmployeeForm(old => ({ ...old, full_name: e.target.value }))} placeholder="e.g. Ayesha Khan" />
+  </label>
+
+  <label>Employee code
+    <input value={employeeForm.employee_code} onChange={e => setEmployeeForm(old => ({ ...old, employee_code: e.target.value }))} placeholder="e.g. BR-EMP-001" />
+  </label>
+
+  <label>Work email
+    <input type="email" value={employeeForm.work_email} onChange={e => setEmployeeForm(old => ({ ...old, work_email: e.target.value }))} placeholder="employee@brandorra.com" />
+  </label>
+
+  <label>Phone
+    <input value={employeeForm.phone} onChange={e => setEmployeeForm(old => ({ ...old, phone: e.target.value }))} placeholder="+91..." />
+  </label>
+
+  
+<label>Job title *
+  <select
+    value={employeeForm.job_title}
+    onChange={e => setEmployeeForm(old => ({
+      ...old,
+      job_title: e.target.value,
+      custom_job_title: ''
+    }))}
+  >
+    <option value="">Select professional role</option>
+
+    <optgroup label="Data Science & Analytics">
+      <option>Data Analyst</option>
+      <option>Senior Data Analyst</option>
+      <option>Business Analyst</option>
+      <option>Data Scientist</option>
+      <option>Data Engineer</option>
+      <option>Machine Learning Engineer</option>
+      <option>AI Engineer</option>
+      <option>BI Developer</option>
+      <option>Power BI Developer</option>
+      <option>SQL Developer</option>
+    </optgroup>
+
+    <optgroup label="Software & Technology">
+      <option>Software Engineer</option>
+      <option>Full Stack Developer</option>
+      <option>Frontend Developer</option>
+      <option>Backend Developer</option>
+      <option>Python Developer</option>
+      <option>Java Developer</option>
+      <option>React Developer</option>
+      <option>Node.js Developer</option>
+      <option>Django Developer</option>
+      <option>PHP Developer</option>
+      <option>Web Developer</option>
+      <option>Mobile App Developer</option>
+      <option>QA Engineer</option>
+      <option>DevOps Engineer</option>
+      <option>Technical Support Engineer</option>
+    </optgroup>
+
+    <optgroup label="Digital Marketing">
+      <option>Digital Marketing Executive</option>
+      <option>Digital Marketing Manager</option>
+      <option>SEO Specialist</option>
+      <option>Social Media Manager</option>
+      <option>Meta Ads Specialist</option>
+      <option>Google Ads Specialist</option>
+      <option>Performance Marketer</option>
+      <option>Content Marketing Specialist</option>
+    </optgroup>
+
+    <optgroup label="Design & Creative">
+      <option>Graphic Designer</option>
+      <option>UI/UX Designer</option>
+      <option>Product Designer</option>
+      <option>Web Designer</option>
+      <option>Creative Designer</option>
+      <option>Brand Designer</option>
+      <option>Illustrator</option>
+    </optgroup>
+
+    <optgroup label="Media & Production">
+      <option>Video Editor</option>
+      <option>Senior Video Editor</option>
+      <option>Videographer</option>
+      <option>Photographer</option>
+      <option>Content Creator</option>
+      <option>Motion Graphics Designer</option>
+      <option>Animator</option>
+      <option>Content Writer</option>
+      <option>Copywriter</option>
+    </optgroup>
+
+    <optgroup label="Client Servicing & Business">
+      <option>Client Servicing Executive</option>
+      <option>Account Manager</option>
+      <option>Business Development Executive</option>
+      <option>Sales Executive</option>
+      <option>Customer Success Executive</option>
+      <option>Customer Support Executive</option>
+      <option>Project Coordinator</option>
+      <option>Project Manager</option>
+    </optgroup>
+
+    <optgroup label="HR & Recruitment">
+      <option>HR Executive</option>
+      <option>HR Manager</option>
+      <option>Recruitment Specialist</option>
+      <option>Talent Acquisition Specialist</option>
+      <option>Technical Recruiter</option>
+    </optgroup>
+
+    <optgroup label="Finance & Administration">
+      <option>Accountant</option>
+      <option>Finance Executive</option>
+      <option>Financial Analyst</option>
+      <option>Payroll Executive</option>
+      <option>Admin Executive</option>
+      <option>Operations Executive</option>
+    </optgroup>
+
+    <optgroup label="Other">
+      <option value="Other / Custom Role">Other / Custom Role</option>
+    </optgroup>
+  </select>
+</label>
+
+{employeeForm.job_title === 'Other / Custom Role' && (
+  <label>Enter custom job title *
+    <input
+      value={employeeForm.custom_job_title}
+      onChange={e => setEmployeeForm(old => ({
+        ...old,
+        custom_job_title: e.target.value
+      }))}
+      placeholder="Enter employee designation"
+    />
+  </label>
+)}
+
+
+  <label>Employment type
+    <select value={employeeForm.employment_type} onChange={e => setEmployeeForm(old => ({ ...old, employment_type: e.target.value }))}>
+      <option value="full_time">Full time</option>
+      <option value="part_time">Part time</option>
+      <option value="contract">Contract</option>
+      <option value="intern">Intern</option>
+    </select>
+  </label>
+
+  <label>Employment status
+    <select value={employeeForm.employment_status} onChange={e => setEmployeeForm(old => ({ ...old, employment_status: e.target.value }))}>
+      <option value="active">Active</option>
+      <option value="on_leave">On leave</option>
+      <option value="resigned">Resigned</option>
+      <option value="terminated">Terminated</option>
+    </select>
+  </label>
+
+  <label>Joining date
+    <input type="date" value={employeeForm.joining_date} onChange={e => setEmployeeForm(old => ({ ...old, joining_date: e.target.value }))} />
+  </label>
+</div>
+
+<div className="modal-actions">
+  <button className="btn btn-outline" onClick={() => setModal('')}>Cancel</button>
+  <button className="btn btn-primary" onClick={saveEmployee}>
+    <CheckCircle2 size={15}/> Save employee
+  </button>
+</div></>:isResumePreview?<>
+<div className="resume-large"><FileText size={42}/><h3>{selectedCandidate.name}</h3><p>{selectedCandidate.role} Â· {selectedCandidate.experience} Â· {selectedCandidate.ctc} expected</p><p>Source: {selectedCandidate.source} Â· Stage: {selectedCandidate.status}</p><p>Core skills: {selectedCandidate.skills}</p>{selectedCandidate.resumeUrl&&(selectedCandidate.resumeType==='application/pdf'||selectedCandidate.resumeName?.toLowerCase().endsWith('.pdf'))?<iframe title="Full candidate resume" src={selectedCandidate.resumeUrl} className="resume-modal-pdf"/>:selectedCandidate.resumeName?<p>Attached file: <b>{selectedCandidate.resumeName}</b>. Browser preview is available for PDFs; DOC/DOCX files can be downloaded from the preview panel.</p>:<p className="muted">No actual resume file is attached to this sample record.</p>}</div><div className="modal-actions">
+  <button
+    className="btn btn-outline"
+    onClick={() => {
+      setCandidateForm({
+        name: selectedCandidate.name || '',
+        role: selectedCandidate.role || '',
+        experience: selectedCandidate.experience || '',
+        ctc: selectedCandidate.ctc || '',
+        email: selectedCandidate.email || '',
+        phone: selectedCandidate.phone || '',
+        skills: selectedCandidate.skills || '',
+        source: selectedCandidate.source || 'LinkedIn',
+        status: selectedCandidate.status || 'New',
+      });
+      setUploadedResume(null);
+      setModal('Edit candidate');
+    }}
+  >
+    Edit candidate
+  </button>
+
+  <button className="btn btn-outline" onClick={() => setModal('')}>
+    Close preview
+  </button>
+
+  {selectedCandidate.resumeUrl && (
+    <a
+      className="btn btn-primary download-link"
+      href={selectedCandidate.resumeUrl}
+      download={selectedCandidate.resumeName || 'resume'}
+    >
+      <Download size={15}/> Download file
+    </a>
+  )}
+</div></>:isCandidateModal?<><div className="form-grid candidate-form-grid"><label>Full name *<input value={candidateForm.name} onChange={e=>updateCandidateField('name',e.target.value)} placeholder="e.g. Ayesha Khan" autoFocus/></label><label>Role / position *<input value={candidateForm.role} onChange={e=>updateCandidateField('role',e.target.value)} placeholder="e.g. Graphic Designer"/></label><label>Experience<input value={candidateForm.experience} onChange={e=>updateCandidateField('experience',e.target.value)} placeholder="e.g. 3 years"/></label><label>Expected CTC<input value={candidateForm.ctc} onChange={e=>updateCandidateField('ctc',e.target.value)} placeholder="e.g. 4.5 LPA"/></label><label>Email<input type="email" value={candidateForm.email} onChange={e=>updateCandidateField('email',e.target.value)} placeholder="candidate@example.com"/></label><label>Phone<input value={candidateForm.phone} onChange={e=>updateCandidateField('phone',e.target.value)} placeholder="+91 Ã¢â‚¬Â¦"/></label><label>Source platform<select value={candidateForm.source} onChange={e=>updateCandidateField('source',e.target.value)}><option>WorkIndia</option><option>Indeed</option><option>LinkedIn</option><option>Hirect</option><option>Direct application</option><option>Referral</option></select></label><label>Hiring stage<select value={candidateForm.status} onChange={e=>updateCandidateField('status',e.target.value)}>{['New','Shortlisted','Interview','Trial Task','Offer','Hired','Rejected'].map(x=><option key={x}>{x}</option>)}</select></label><label className="full-form-field">Core skills<input value={candidateForm.skills} onChange={e=>updateCandidateField('skills',e.target.value)} placeholder="Photoshop, Figma, Illustrator"/></label></div><div className="upload-zone"><Upload size={25}/><b>{uploadedResume?uploadedResume.file.name:'Attach a resume (optional for Add candidate)'}</b><small>PDF, DOC or DOCX Â· File stays in this browser session; it is not sent to a server.</small><input type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onResumePick}/>{uploadedResume&&<><span className="file-selected-note"><CheckCircle2 size={14}/> Selected Â· {(uploadedResume.file.size/1024).toFixed(0)} KB</span>{(uploadedResume.type==='application/pdf'||uploadedResume.file.name.toLowerCase().endsWith('.pdf'))?<iframe title="Selected resume preview" src={uploadedResume.url} className="resume-upload-pdf"/>:<small>Browser preview is available for PDFs only. The DOC/DOCX file will be attached by filename.</small>}</>}</div><p className="helper-note"><CircleAlert size={15}/> Candidate details are saved in React state for this session only. Resume text is not automatically parsed and files are not uploaded to a server.</p><div className="modal-actions"><button className="btn btn-outline" onClick={()=>setModal('')}>Cancel</button><button className="btn btn-primary" onClick={saveCandidate}><CheckCircle2 size={15}/> Save candidate</button></div></>:<><div className="form-grid"><label>Full name / title<input placeholder={modal==='Add task'?'e.g. Landing page redesign':'Enter name or title'}/></label>
+<label>Role / category
+  <select defaultValue="">
+    <option value="">Select a role</option>
+
+    <optgroup label="Data Science & Analytics">
+      <option>Data Analyst</option>
+      <option>Senior Data Analyst</option>
+      <option>Business Analyst</option>
+      <option>Data Scientist</option>
+      <option>Data Engineer</option>
+      <option>Machine Learning Engineer</option>
+      <option>AI Engineer</option>
+      <option>BI Developer</option>
+      <option>Power BI Developer</option>
+      <option>SQL Developer</option>
+      <option>Data Analytics Intern</option>
+    </optgroup>
+
+    <optgroup label="Software & Technology">
+      <option>Software Engineer</option>
+      <option>Full Stack Developer</option>
+      <option>Frontend Developer</option>
+      <option>Backend Developer</option>
+      <option>Python Developer</option>
+      <option>Java Developer</option>
+      <option>JavaScript Developer</option>
+      <option>Django Developer</option>
+      <option>React Developer</option>
+      <option>Node.js Developer</option>
+      <option>PHP Developer</option>
+      <option>Laravel Developer</option>
+      <option>Angular Developer</option>
+      <option>Web Developer</option>
+      <option>Mobile App Developer</option>
+      <option>Android Developer</option>
+      <option>iOS Developer</option>
+      <option>QA Engineer</option>
+      <option>Automation Tester</option>
+      <option>DevOps Engineer</option>
+      <option>Cloud Engineer</option>
+      <option>Cybersecurity Analyst</option>
+      <option>Technical Support Engineer</option>
+    </optgroup>
+
+    <optgroup label="Digital Marketing">
+      <option>Digital Marketing Specialist</option>
+      <option>Digital Marketing Executive</option>
+      <option>SEO Specialist</option>
+      <option>SEO Executive</option>
+      <option>Social Media Manager</option>
+      <option>Social Media Executive</option>
+      <option>Meta Ads Specialist</option>
+      <option>Google Ads Specialist</option>
+      <option>Performance Marketer</option>
+      <option>Digital Marketing Manager</option>
+      <option>Email Marketing Specialist</option>
+      <option>Affiliate Marketing Specialist</option>
+      <option>Marketing Strategist</option>
+    </optgroup>
+
+    <optgroup label="Design & Creative">
+      <option>Graphic Designer</option>
+      <option>Senior Graphic Designer</option>
+      <option>UI/UX Designer</option>
+      <option>Product Designer</option>
+      <option>Web Designer</option>
+      <option>Creative Designer</option>
+      <option>Brand Designer</option>
+      <option>Illustrator</option>
+      <option>Presentation Designer</option>
+      <option>Motion Graphics Designer</option>
+      <option>3D Designer</option>
+    </optgroup>
+
+    <optgroup label="Media & Production">
+      <option>Video Editor</option>
+      <option>Senior Video Editor</option>
+      <option>Video Producer</option>
+      <option>Videographer</option>
+      <option>Photographer</option>
+      <option>Content Creator</option>
+      <option>Reels Editor</option>
+      <option>YouTube Video Editor</option>
+      <option>Motion Graphics Artist</option>
+      <option>Animator</option>
+      <option>Audio Editor</option>
+      <option>Content Writer</option>
+      <option>Copywriter</option>
+      <option>Script Writer</option>
+    </optgroup>
+
+    <optgroup label="Client Servicing & Business">
+      <option>Client Servicing</option>
+      <option>Client Servicing Executive</option>
+      <option>Account Manager</option>
+      <option>Key Account Manager</option>
+      <option>Business Development Executive</option>
+      <option>Business Development Manager</option>
+      <option>Sales Executive</option>
+      <option>Sales Manager</option>
+      <option>Customer Success Executive</option>
+      <option>Customer Support Executive</option>
+      <option>Project Coordinator</option>
+      <option>Project Manager</option>
+    </optgroup>
+
+    <optgroup label="HR & Recruitment">
+      <option>HR Executive</option>
+      <option>HR Manager</option>
+      <option>Recruitment Specialist</option>
+      <option>Talent Acquisition Specialist</option>
+      <option>Technical Recruiter</option>
+      <option>HR Intern</option>
+    </optgroup>
+
+    <optgroup label="Finance & Administration">
+      <option>Accountant</option>
+      <option>Finance Executive</option>
+      <option>Financial Analyst</option>
+      <option>Payroll Executive</option>
+      <option>Admin Executive</option>
+      <option>Operations Executive</option>
+      <option>Office Administrator</option>
+    </optgroup>
+
+    <optgroup label="Other">
+      <option>Intern</option>
+      <option>Freelancer</option>
+      <option>Consultant</option>
+      <option>Other / Custom Role</option>
+    </optgroup>
+  </select>
+</label><label>Email / owner<input placeholder="name@example.com"/></label><label>Source / status<select><option>Select source or status</option><option>WorkIndia</option><option>Indeed</option><option>LinkedIn</option><option>Hirect</option></select></label></div><div className="modal-actions"><button className="btn btn-outline" onClick={()=>setModal('')}>Cancel</button><button className="btn btn-primary" onClick={()=>{setModal('');toast('Form interaction demonstrated. Persistent saving is not connected yet.')}}>Save demo</button></div></>}</div></div>;
+ };
+ const pageMap={'Dashboard':<Dashboard/>,'Clients & Retainers':<Clients/>,'Projects & Campaigns':<Projects/>,'Content Calendar':<Calendar/>,'Employees':<People/>,'Payroll':<Payroll/>,'Attendance & Leave':<Attendance/>,'Recruitment & Resumes':<Recruitment/>,'Influencers':<Influencers/>,'Reports & Analytics':<Reports/>,'Settings':<SettingsPage/>};
+ if (!authToken || !authUser) {
+   return <Login onLogin={handleLogin} loading={authLoading} error={authError} />;
+ }
+
+ return <div className="app-shell"><Sidebar/><main className="main-area"><Header/><div className="page-content">{pageMap[active]||<Dashboard/>}<footer className="footer"><span>Â© 2026 Brandorra Digital Â· Internal operations prototype</span><span>Design preview Â· Sample data</span></footer></div></main>{mobileOpen&&<button className="scrim" onClick={()=>setMobileOpen(false)} aria-label="Close navigation"/>}{modal&&AddModal()}{notice&&<div className="toast"><CheckCircle2 size={17}/>{notice}</div>}</div>
+}
+
+createRoot(document.getElementById('root')).render(<App/>);
+
+

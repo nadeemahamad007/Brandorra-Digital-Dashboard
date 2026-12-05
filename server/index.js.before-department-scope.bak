@@ -1,0 +1,3485 @@
+﻿
+
+import 'dotenv/config';
+
+import express from 'express';
+
+import { registerDepartmentRoutes } from './departments.routes.js';
+import { registerCandidateRoutes } from './candidates.routes.js';
+import { registerInfluencerRoutes } from './influencers.routes.js';
+import cors from 'cors';
+
+import helmet from 'helmet';
+
+import pg from 'pg';
+
+import bcrypt from 'bcryptjs';
+
+import jwt from 'jsonwebtoken';
+
+import { randomUUID } from 'node:crypto';
+
+import rateLimit from 'express-rate-limit';
+
+
+
+const { Pool } = pg;
+
+const app = express();
+
+const loginLimiter = rateLimit({
+
+  windowMs: 15 * 60 * 1000,
+
+  limit: 10,
+
+  standardHeaders: true,
+
+  legacyHeaders: false,
+
+  message: {
+
+    error: 'Too many login attempts. Please try again in 15 minutes.',
+
+  },
+
+});
+
+const port = Number(process.env.PORT || 4000);
+
+const allowedOrigin =
+
+  process.env.FRONTEND_ORIGIN || 'http://localhost:5173';
+
+
+
+const requiredDbValues = [
+
+  'DB_HOST',
+
+  'DB_PORT',
+
+  'DB_NAME',
+
+  'DB_USER',
+
+  'DB_PASSWORD',
+
+];
+
+
+
+const missingDbValues = requiredDbValues.filter(
+
+  (key) => !process.env[key]
+
+);
+
+
+
+const jwtSecret = process.env.JWT_SECRET;
+
+
+
+if (!jwtSecret || jwtSecret.length < 32) {
+
+  throw new Error('JWT_SECRET must be configured with at least 32 characters.');
+
+}
+
+
+
+app.disable('x-powered-by');
+
+app.use(helmet());
+
+app.use(cors({ origin: allowedOrigin }));
+
+app.use(express.json({ limit: '1mb' }));
+// Attach a unique ID to each request for audit correlation.
+app.use((req, res, next) => {
+
+  req.requestId = randomUUID();
+
+  res.setHeader('X-Request-ID', req.requestId);
+
+  next();
+
+});
+
+
+
+let pool = null;
+
+
+
+if (missingDbValues.length === 0) {
+
+  pool = new Pool({
+
+    host: process.env.DB_HOST,
+
+    port: Number(process.env.DB_PORT || 5432),
+
+    database: process.env.DB_NAME,
+
+    user: process.env.DB_USER,
+
+    password: process.env.DB_PASSWORD,
+
+    ssl: process.env.DB_SSL === 'true'
+
+      ? { rejectUnauthorized: true }
+
+      : false,
+
+    max: 10,
+
+    idleTimeoutMillis: 30_000,
+
+    connectionTimeoutMillis: 5_000,
+
+  });
+
+
+
+  pool.on('error', (error) => {
+
+    console.error('Unexpected idle PostgreSQL client error:', error.message);
+
+  });
+
+}
+
+
+
+function requireDatabase(req, res, next) {
+
+  if (!pool) {
+
+    return res.status(503).json({
+
+      error: 'Database is not configured',
+
+      requestId: req.requestId,
+
+    });
+
+  }
+
+  next();
+
+}
+
+
+
+async function writeAudit({
+
+  actorUserId = null,
+
+  action,
+
+  entityType = 'authentication',
+
+  entityId = null,
+  details = {},
+
+  ipAddress = null,
+
+  requestId,
+
+}) {
+
+  if (!pool) return;
+
+
+
+  try {
+
+    await pool.query(
+
+      `INSERT INTO audit_logs
+
+        (actor_user_id, action, entity_type, entity_id, details, ip_address, request_id)
+
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::inet, $7)`,
+
+      [
+
+        actorUserId,
+
+        action,
+
+        entityType,
+
+        entityId,
+
+        JSON.stringify(details),
+
+        ipAddress,
+
+        requestId,
+
+      ]
+
+    );
+
+  } catch (error) {
+// Never log passwords, tokens, or database credentials.
+    console.error('Audit write failed:', error.message);
+
+  }
+
+}
+
+
+
+function getClientIp(req) {
+// Do not trust forwarded IP headers unless a trusted proxy is configured.
+  return req.socket.remoteAddress || null;
+
+}
+// Existing health endpoints.
+app.get('/api/health', (_req, res) => {
+
+  res.json({ service: 'brandorra-dashboard-api', status: 'ok' });
+
+});
+
+
+
+app.get('/api/health/db', requireDatabase, async (req, res) => {
+
+  try {
+
+    const result = await pool.query(
+
+      'SELECT current_database() AS database, NOW() AS checked_at'
+
+    );
+
+    res.json({ status: 'connected', ...result.rows[0] });
+
+  } catch (error) {
+
+    console.error('Database health check failed:', error.message);
+
+    res.status(503).json({
+
+      status: 'disconnected',
+
+      requestId: req.requestId,
+
+    });
+
+  }
+
+});
+// Login: email + password; never return password hashes.
+app.post(
+
+  '/api/auth/login',
+
+  loginLimiter,
+
+  requireDatabase,
+
+  async (req, res) => {
+
+  const email =
+
+    typeof req.body?.email === 'string'
+
+      ? req.body.email.trim().toLowerCase()
+
+      : '';
+
+
+
+  const password =
+
+    typeof req.body?.password === 'string'
+
+      ? req.body.password
+
+      : '';
+
+
+
+  if (!email || !password || password.length > 1024) {
+
+    return res.status(400).json({
+
+      error: 'Email and password are required',
+
+      requestId: req.requestId,
+
+    });
+
+  }
+
+
+
+  try {
+
+    const result = await pool.query(
+
+      `SELECT user_id, full_name, email, password_hash, is_active
+
+       FROM app_users
+
+       WHERE lower(email) = $1
+
+       LIMIT 1`,
+
+      [email]
+
+    );
+
+
+
+    const user = result.rows[0];
+
+    const passwordMatches = user
+
+      ? await bcrypt.compare(password, user.password_hash)
+
+      : false;
+
+
+
+    if (!user || !passwordMatches || !user.is_active) {
+
+      await writeAudit({
+
+        actorUserId: user?.user_id ?? null,
+
+        action: 'login_failed',
+
+        details: { reason: 'invalid_credentials_or_inactive_account' },
+
+        ipAddress: getClientIp(req),
+
+        requestId: req.requestId,
+
+      });
+
+
+
+      return res.status(401).json({
+
+        error: 'Invalid email or password',
+
+        requestId: req.requestId,
+
+      });
+
+    }
+
+
+
+    const roleResult = await pool.query(
+
+      `SELECT DISTINCT r.role_name
+
+       FROM user_roles ur
+
+       JOIN roles r ON r.role_id = ur.role_id
+
+       WHERE ur.user_id = $1`,
+
+      [user.user_id]
+
+    );
+
+
+
+    if (roleResult.rows.length === 0) {
+
+      return res.status(403).json({
+
+        error: 'No role is assigned to this account',
+
+        requestId: req.requestId,
+
+      });
+
+    }
+
+
+
+    await pool.query(
+
+      'UPDATE app_users SET last_login_at = NOW(), updated_at = NOW() WHERE user_id = $1',
+
+      [user.user_id]
+
+    );
+
+
+
+    const token = jwt.sign(
+
+      { sub: String(user.user_id) },
+
+      jwtSecret,
+
+      { algorithm: 'HS256', expiresIn: '1h' }
+
+    );
+
+
+
+    await writeAudit({
+
+      actorUserId: user.user_id,
+
+      action: 'login_success',
+
+      details: { roles: roleResult.rows.map((row) => row.role_name) },
+
+      ipAddress: getClientIp(req),
+
+      requestId: req.requestId,
+
+    });
+
+
+
+    res.json({
+
+      token,
+
+      expiresIn: 3600,
+
+      user: {
+
+        id: user.user_id,
+
+        fullName: user.full_name,
+
+        email: user.email,
+
+        roles: roleResult.rows.map((row) => row.role_name),
+
+      },
+
+    });
+
+  } catch (error) {
+
+    console.error('Login failed:', error.message);
+
+    res.status(500).json({
+
+      error: 'Unable to complete login',
+
+      requestId: req.requestId,
+
+    });
+
+  }
+
+});
+// Verify token and re-check account status in the database.
+async function requireAuth(req, res, next) {
+
+  const authorization = req.headers.authorization || '';
+
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+
+
+  if (!match) {
+
+    return res.status(401).json({ error: 'Authentication required' });
+
+  }
+
+
+
+  try {
+
+    const payload = jwt.verify(match[1], jwtSecret, {
+
+      algorithms: ['HS256'],
+
+    });
+
+
+
+    if (typeof payload.sub !== 'string' || !/^\d+$/.test(payload.sub)) {
+
+      return res.status(401).json({ error: 'Invalid token' });
+
+    }
+
+
+
+    const result = await pool.query(
+
+      `SELECT user_id, full_name, email
+
+       FROM app_users
+
+       WHERE user_id = $1 AND is_active = TRUE`,
+
+      [payload.sub]
+
+    );
+
+
+
+    if (result.rows.length === 0) {
+
+      return res.status(401).json({ error: 'Account unavailable' });
+
+    }
+
+
+
+    req.user = result.rows[0];
+
+    next();
+
+  } catch (error) {
+
+    if (error.name === 'JsonWebTokenError' ||
+
+        error.name === 'TokenExpiredError' ||
+
+        error.name === 'NotBeforeError') {
+
+      return res.status(401).json({ error: 'Invalid or expired token' });
+
+    }
+
+
+
+    console.error('Authentication check failed:', error.message);
+
+    res.status(500).json({ error: 'Authentication check failed' });
+
+  }
+
+}
+// Load current permissions from PostgreSQL; do not trust client-supplied roles.
+async function getUserPermissions(userId) {
+
+  const result = await pool.query(
+
+    `SELECT DISTINCT p.permission_key
+
+     FROM user_roles ur
+
+     JOIN role_permissions rp ON rp.role_id = ur.role_id
+
+     JOIN permissions p ON p.permission_id = rp.permission_id
+
+     WHERE ur.user_id = $1
+
+     ORDER BY p.permission_key`,
+
+    [userId]
+
+  );
+
+
+
+  return result.rows.map((row) => row.permission_key);
+
+}
+
+
+
+async function getUserRoles(userId) {
+  const result = await pool.query(
+    `SELECT DISTINCT r.role_name
+     FROM user_roles ur
+     JOIN roles r ON r.role_id = ur.role_id
+     WHERE ur.user_id = $1
+     ORDER BY r.role_name`,
+    [userId]
+  );
+
+  return result.rows.map((row) => row.role_name);
+}
+
+function requirePermission(permissionKey) {
+
+  return async (req, res, next) => {
+
+    try {
+
+      const permissions = await getUserPermissions(req.user.user_id);
+
+
+
+      if (!permissions.includes(permissionKey)) {
+
+        return res.status(403).json({ error: 'Permission denied' });
+
+      }
+
+
+
+      req.permissions = permissions;
+
+      next();
+
+    } catch (error) {
+
+      console.error('Permission check failed:', error.message);
+
+      res.status(500).json({ error: 'Permission check failed' });
+
+    }
+
+  };
+
+}
+
+
+
+
+
+// Owner management.
+// Only a currently active owner can manage owner assignments.
+// Role changes and audit records are committed in one transaction.
+
+
+
+
+async function requireOwner(req, res, next) {
+
+  try {
+
+    const result = await pool.query(
+
+      `SELECT 1
+
+       FROM user_roles ur
+
+       JOIN roles r ON r.role_id = ur.role_id
+
+       WHERE ur.user_id = $1
+
+         AND r.role_name = 'owner'
+
+       LIMIT 1`,
+
+      [req.user.user_id]
+
+    );
+
+
+
+    if (result.rowCount === 0) {
+
+      return res.status(403).json({
+
+        error: 'Owner role required',
+
+        requestId: req.requestId,
+
+      });
+
+    }
+
+
+
+    next();
+
+  } catch (error) {
+
+    console.error('Owner authorization failed:', error.message);
+
+    res.status(500).json({ error: 'Authorization check failed' });
+
+  }
+
+}
+
+
+
+async function writeAuditTransaction(client, {
+
+  actorUserId,
+
+  action,
+
+  entityType,
+
+  entityId,
+
+  details,
+
+  ipAddress,
+
+  requestId,
+
+}) {
+
+  await client.query(
+
+    `INSERT INTO audit_logs
+
+      (actor_user_id, action, entity_type, entity_id,
+
+       details, ip_address, request_id)
+
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6::inet, $7)`,
+
+    [
+
+      actorUserId,
+
+      action,
+
+      entityType,
+
+      String(entityId),
+
+      JSON.stringify(details),
+
+      ipAddress,
+
+      requestId,
+
+    ]
+
+  );
+
+}
+// List active owners.
+app.get(
+
+  '/api/owners',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requireOwner,
+
+  async (req, res) => {
+
+    try {
+
+      const result = await pool.query(
+
+        `SELECT u.user_id, u.full_name, u.email, u.created_at
+
+         FROM app_users u
+
+         JOIN user_roles ur ON ur.user_id = u.user_id
+
+         JOIN roles r ON r.role_id = ur.role_id
+
+         WHERE r.role_name = 'owner'
+
+           AND u.is_active = TRUE
+
+         ORDER BY u.user_id`
+
+      );
+
+
+
+      res.json({ owners: result.rows });
+
+    } catch (error) {
+
+      console.error('Owner list failed:', error.message);
+
+      res.status(500).json({ error: 'Unable to list owners' });
+
+    }
+
+  }
+
+);
+// Promote an existing account to owner.
+app.post(
+
+  '/api/users/:id/promote-owner',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requireOwner,
+
+  async (req, res) => {
+
+    const targetId = req.params.id;
+
+
+
+    if (!/^[1-9]\d*$/.test(targetId)) {
+
+  return res.status(400).json({ error: 'Invalid user ID' });
+
+}
+
+
+
+    const client = await pool.connect();
+
+
+
+    try {
+
+      await client.query('BEGIN');
+// Lock the target account while checking and assigning its role.
+      const target = await client.query(
+
+        `SELECT user_id, full_name, email, is_active
+
+         FROM app_users
+
+         WHERE user_id = $1
+
+         FOR UPDATE`,
+
+        [targetId]
+
+      );
+
+
+
+      if (target.rowCount === 0) {
+
+        await client.query('ROLLBACK');
+
+        return res.status(404).json({ error: 'User not found' });
+
+      }
+
+
+
+      if (!target.rows[0].is_active) {
+
+        await client.query('ROLLBACK');
+
+        return res.status(409).json({
+
+          error: 'Cannot promote an inactive account',
+
+        });
+
+      }
+
+
+
+      const ownerRole = await client.query(
+
+        `SELECT role_id
+
+         FROM roles
+
+         WHERE role_name = 'owner'`
+
+      );
+
+
+
+      if (ownerRole.rowCount !== 1) {
+
+        throw new Error('Expected exactly one owner role');
+
+      }
+
+
+
+      const roleId = ownerRole.rows[0].role_id;
+
+
+
+      const existing = await client.query(
+
+        `SELECT 1 FROM user_roles
+
+         WHERE user_id = $1 AND role_id = $2`,
+
+        [targetId, roleId]
+
+      );
+
+
+
+      if (existing.rowCount > 0) {
+
+        await client.query('COMMIT');
+
+        return res.json({
+
+          message: 'User already has the owner role',
+
+          user: target.rows[0],
+
+        });
+
+      }
+
+
+
+      await client.query(
+
+        `INSERT INTO user_roles (user_id, role_id, assigned_by)
+
+         VALUES ($1, $2, $3)`,
+
+        [targetId, roleId, req.user.user_id]
+
+      );
+
+
+
+      await writeAuditTransaction(client, {
+
+        actorUserId: req.user.user_id,
+
+        action: 'owner_role_granted',
+
+        entityType: 'user',
+
+        entityId: targetId,
+
+        details: {
+
+          targetEmail: target.rows[0].email,
+
+          role: 'owner',
+
+        },
+
+        ipAddress: getClientIp(req),
+
+        requestId: req.requestId,
+
+      });
+
+
+
+      await client.query('COMMIT');
+
+
+
+      res.status(200).json({
+
+        message: 'Owner role assigned successfully',
+
+        user: target.rows[0],
+
+      });
+
+    } catch (error) {
+
+      await client.query('ROLLBACK').catch(() => {});
+
+      console.error('Owner promotion failed:', error.message);
+
+      res.status(500).json({
+
+        error: 'Unable to promote user',
+
+        requestId: req.requestId,
+
+      });
+
+    } finally {
+
+      client.release();
+
+    }
+
+  }
+
+);
+// Create a new owner account.
+app.post(
+
+  '/api/owners',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requireOwner,
+
+  async (req, res) => {
+
+    const fullName =
+
+      typeof req.body?.fullName === 'string'
+
+        ? req.body.fullName.trim()
+
+        : '';
+
+
+
+    const email =
+
+      typeof req.body?.email === 'string'
+
+        ? req.body.email.trim().toLowerCase()
+
+        : '';
+
+
+
+    const password =
+
+      typeof req.body?.password === 'string'
+
+        ? req.body.password
+
+        : '';
+
+
+
+    if (
+
+      fullName.length < 2 ||
+
+      fullName.length > 150 ||
+
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+
+      email.length > 254 ||
+
+      password.length < 12 ||
+
+      password.length > 1024
+
+    ) {
+
+      return res.status(400).json({
+
+        error:
+
+          'Provide a valid name, email, and password of 12â€“1024 characters',
+
+      });
+
+    }
+
+
+
+    const client = await pool.connect();
+
+
+
+    try {
+
+      await client.query('BEGIN');
+// Prevent concurrent requests from creating duplicate accounts.
+      await client.query(
+
+        'SELECT pg_advisory_xact_lock(hashtext($1))',
+
+        [email]
+
+      );
+
+
+
+      const duplicate = await client.query(
+
+        `SELECT 1 FROM app_users WHERE lower(email) = $1`,
+
+        [email]
+
+      );
+
+
+
+      if (duplicate.rowCount > 0) {
+
+        await client.query('ROLLBACK');
+
+        return res.status(409).json({
+
+          error: 'An account with this email already exists',
+
+        });
+
+      }
+
+
+
+      const roleResult = await client.query(
+
+        `SELECT role_id FROM roles WHERE role_name = 'owner'`
+
+      );
+
+
+
+      if (roleResult.rowCount !== 1) {
+
+        throw new Error('Expected exactly one owner role');
+
+      }
+
+
+
+      const passwordHash = await bcrypt.hash(password, 12);
+
+
+
+      const inserted = await client.query(
+
+        `INSERT INTO app_users
+
+           (full_name, email, password_hash, is_active)
+
+         VALUES ($1, $2, $3, TRUE)
+
+         RETURNING user_id, full_name, email, is_active, created_at`,
+
+        [fullName, email, passwordHash]
+
+      );
+
+
+
+      const newUser = inserted.rows[0];
+
+
+
+      await client.query(
+
+        `INSERT INTO user_roles (user_id, role_id, assigned_by)
+
+         VALUES ($1, $2, $3)`,
+
+        [newUser.user_id, roleResult.rows[0].role_id, req.user.user_id]
+
+      );
+
+
+
+      await writeAuditTransaction(client, {
+
+        actorUserId: req.user.user_id,
+
+        action: 'owner_account_created',
+
+        entityType: 'user',
+
+        entityId: newUser.user_id,
+
+        details: { targetEmail: email, role: 'owner' },
+
+        ipAddress: getClientIp(req),
+
+        requestId: req.requestId,
+
+      });
+
+
+
+      await client.query('COMMIT');
+
+
+
+      res.status(201).json({
+
+        message: 'Owner account created successfully',
+
+        user: newUser,
+
+      });
+
+    } catch (error) {
+
+      await client.query('ROLLBACK').catch(() => {});
+
+
+
+      if (error.code === '23505') {
+
+        return res.status(409).json({
+
+          error: 'An account with this email already exists',
+
+        });
+
+      }
+
+
+
+      console.error('Owner creation failed:', error.message);
+
+      res.status(500).json({
+
+        error: 'Unable to create owner account',
+
+        requestId: req.requestId,
+
+      });
+
+    } finally {
+
+      client.release();
+
+    }
+
+  }
+
+);
+// Authenticated profile and permissions.
+app.get('/api/auth/me', requireDatabase, requireAuth, async (req, res) => {
+
+  try {
+
+    const roleResult = await pool.query(
+
+      `SELECT DISTINCT r.role_name
+
+       FROM user_roles ur
+
+       JOIN roles r ON r.role_id = ur.role_id
+
+       WHERE ur.user_id = $1`,
+
+      [req.user.user_id]
+
+    );
+
+
+
+    const permissions = await getUserPermissions(req.user.user_id);
+
+
+
+    res.json({
+
+      user: {
+
+        id: req.user.user_id,
+
+        fullName: req.user.full_name,
+
+        email: req.user.email,
+
+        roles: roleResult.rows.map((row) => row.role_name),
+
+        permissions,
+
+      },
+
+    });
+
+  } catch (error) {
+
+    console.error('Profile lookup failed:', error.message);
+
+    res.status(500).json({ error: 'Unable to load profile' });
+
+  }
+
+});
+
+
+
+
+
+app.get(
+
+  '/api/employees/me',
+
+  requireDatabase,
+
+  requireAuth,
+
+  async (req, res, next) => {
+
+    try {
+
+      const result = await pool.query(
+
+        `SELECT
+
+           e.employee_id,
+
+           e.employee_code,
+
+           e.full_name,
+
+           e.work_email,
+
+           e.phone,
+
+           e.job_title,
+
+           e.employment_type,
+
+           e.joining_date,
+
+           e.employment_status,
+
+           e.department_id,
+
+           d.department_name
+
+         FROM employees e
+
+         LEFT JOIN departments d
+
+           ON d.department_id = e.department_id
+
+         WHERE e.user_id = $1
+
+         LIMIT 1`,
+
+        [req.user.user_id]
+
+      );
+
+
+
+      if (result.rows.length === 0) {
+
+        return res.status(404).json({
+
+          error: 'Employee profile not found'
+
+        });
+
+      }
+
+
+
+      return res.json({
+
+        employee: result.rows[0]
+
+      });
+
+    } catch (error) {
+
+      return next(error);
+
+    }
+
+  }
+
+);
+// This endpoint proves the permission middleware works.// It exposes no business or candidate records.
+app.get(
+
+  '/api/auth/permission-check',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('dashboard.view'),
+
+  (_req, res) => res.json({ allowed: true, permission: 'dashboard.view' })
+
+);
+
+
+
+
+
+// Employees API
+
+
+
+
+
+
+const employeeStatuses = new Set([
+
+  'active',
+
+  'on_leave',
+
+  'resigned',
+
+  'terminated',
+
+]);
+
+
+
+const employeeTypes = new Set([
+
+  'full_time',
+
+  'part_time',
+
+  'contract',
+
+  'intern',
+
+]);
+
+
+
+const employeeColumns = [
+
+  'user_id',
+
+  'department_id',
+
+  'employee_code',
+
+  'full_name',
+
+  'work_email',
+
+  'phone',
+
+  'job_title',
+
+  'employment_type',
+
+  'joining_date',
+
+  'employment_status',
+
+];
+
+
+
+function isPositiveIntegerString(value) {
+
+  return (
+
+    (typeof value === 'string' || typeof value === 'number') &&
+
+    /^[1-9]\d*$/.test(String(value))
+
+  );
+
+}
+
+
+
+function optionalText(value, maxLength, fieldName) {
+
+  if (value === undefined || value === null || value === '') {
+
+    return { value: null };
+
+  }
+
+
+
+  if (typeof value !== 'string' || value.trim().length > maxLength) {
+
+    return { error: `${fieldName} must be a string of at most ${maxLength} characters` };
+
+  }
+
+
+
+  return { value: value.trim() };
+
+}
+
+
+
+function validDate(value) {
+
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+
+    return false;
+
+  }
+
+
+
+  const date = new Date(`${value}T00:00:00.000Z`);
+
+  return !Number.isNaN(date.getTime()) &&
+
+    date.toISOString().slice(0, 10) === value;
+
+}
+// List employees with pagination and optional filters.
+app.get(
+
+  '/api/employees',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('employees.view'),
+
+  async (req, res) => {
+
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+
+    const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
+
+
+
+    if (
+
+      !Number.isSafeInteger(page) || page < 1 ||
+
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 100
+
+    ) {
+
+      return res.status(400).json({
+
+        error: 'page must be positive; limit must be between 1 and 100',
+
+      });
+
+    }
+
+
+
+    const conditions = [];
+
+    const values = [];
+
+
+
+    if (req.query.status !== undefined) {
+
+      if (
+
+        typeof req.query.status !== 'string' ||
+
+        !employeeStatuses.has(req.query.status)
+
+      ) {
+
+        return res.status(400).json({ error: 'Invalid employment status' });
+
+      }
+
+
+
+      values.push(req.query.status);
+
+      conditions.push(`employment_status = $${values.length}`);
+
+    }
+
+
+
+    if (req.query.department_id !== undefined) {
+
+      if (!isPositiveIntegerString(req.query.department_id)) {
+
+        return res.status(400).json({ error: 'Invalid department_id' });
+
+      }
+
+
+
+      values.push(String(req.query.department_id));
+
+      conditions.push(`department_id = $${values.length}`);
+
+    }
+
+
+
+    const whereClause = conditions.length
+
+      ? `WHERE ${conditions.join(' AND ')}`
+
+      : '';
+
+
+
+    const offset = (page - 1) * limit;
+
+
+
+    if (!Number.isSafeInteger(offset)) {
+
+      return res.status(400).json({ error: 'Requested page is too large' });
+
+    }
+
+
+
+    try {
+
+      const countResult = await pool.query(
+
+        `SELECT COUNT(*)::int AS total
+
+         FROM employees
+
+         ${whereClause}`,
+
+        values
+
+      );
+
+
+
+      const listValues = [...values, limit, offset];
+
+
+
+      const result = await pool.query(
+
+        `SELECT
+
+           employee_id, user_id, department_id, employee_code,
+
+           full_name, work_email, phone, job_title, employment_type,
+
+           joining_date, employment_status, created_at, updated_at
+
+         FROM employees
+
+         ${whereClause}
+
+         ORDER BY employee_id
+
+         LIMIT $${listValues.length - 1}
+
+         OFFSET $${listValues.length}`,
+
+        listValues
+
+      );
+
+
+
+      res.json({
+
+        employees: result.rows,
+
+        pagination: {
+
+          page,
+
+          limit,
+
+          total: countResult.rows[0].total,
+
+          totalPages: Math.ceil(countResult.rows[0].total / limit),
+
+        },
+
+      });
+
+    } catch (error) {
+
+      console.error('Employee list failed:', error.message);
+
+      res.status(500).json({
+
+        error: 'Unable to retrieve employees',
+
+        requestId: req.requestId,
+
+      });
+
+    }
+
+  }
+
+);
+// Retrieve one employee by ID.
+app.get(
+
+  '/api/employees/:id',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('employees.view'),
+
+  async (req, res) => {
+
+    const { id } = req.params;
+
+
+
+    if (!isPositiveIntegerString(id)) {
+
+      return res.status(400).json({ error: 'Invalid employee ID' });
+
+    }
+
+
+
+    try {
+
+      const result = await pool.query(
+
+        `SELECT
+
+           employee_id, user_id, department_id, employee_code,
+
+           full_name, work_email, phone, job_title, employment_type,
+
+           joining_date, employment_status, created_at, updated_at
+
+         FROM employees
+
+         WHERE employee_id = $1`,
+
+        [id]
+
+      );
+
+
+
+      if (result.rowCount === 0) {
+
+        return res.status(404).json({ error: 'Employee not found' });
+
+      }
+
+
+
+      res.json({ employee: result.rows[0] });
+
+    } catch (error) {
+
+      console.error('Employee lookup failed:', error.message);
+
+      res.status(500).json({
+
+        error: 'Unable to retrieve employee',
+
+        requestId: req.requestId,
+
+      });
+
+    }
+
+  }
+
+);
+// Create an employee.
+app.post(
+
+  '/api/employees',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('employees.create'),
+
+  async (req, res) => {
+
+    const body = req.body ?? {};
+
+
+
+    const fullNameResult = optionalText(body.full_name, 150, 'full_name');
+
+    if (fullNameResult.error || !fullNameResult.value) {
+
+      return res.status(400).json({
+
+        error: fullNameResult.error || 'full_name is required',
+
+      });
+
+    }
+
+
+
+    const valuesByColumn = {};
+
+
+
+    for (const field of [
+
+      'employee_code',
+
+      'work_email',
+
+      'phone',
+
+      'job_title',
+
+    ]) {
+
+      const maxLength = field === 'work_email' ? 254 : 150;
+
+      const result = optionalText(body[field], maxLength, field);
+
+
+
+      if (result.error) {
+
+        return res.status(400).json({ error: result.error });
+
+      }
+
+
+
+      valuesByColumn[field] = result.value;
+
+    }
+
+
+
+    if (
+
+      valuesByColumn.work_email &&
+
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valuesByColumn.work_email)
+
+    ) {
+
+      return res.status(400).json({ error: 'Invalid work_email' });
+
+    }
+
+
+
+    for (const field of ['user_id', 'department_id']) {
+
+      const value = body[field];
+
+
+
+      if (value === undefined || value === null || value === '') {
+
+        valuesByColumn[field] = null;
+
+      } else if (!isPositiveIntegerString(value)) {
+
+        return res.status(400).json({ error: `Invalid ${field}` });
+
+      } else {
+
+        valuesByColumn[field] = String(value);
+
+      }
+
+    }
+
+
+
+    if (
+
+      body.employment_type !== undefined &&
+
+      body.employment_type !== null &&
+
+      body.employment_type !== '' &&
+
+      !employeeTypes.has(body.employment_type)
+
+    ) {
+
+      return res.status(400).json({ error: 'Invalid employment_type' });
+
+    }
+
+
+
+    if (
+
+      body.employment_status !== undefined &&
+
+      !employeeStatuses.has(body.employment_status)
+
+    ) {
+
+      return res.status(400).json({ error: 'Invalid employment_status' });
+
+    }
+
+
+
+    if (
+
+      body.joining_date !== undefined &&
+
+      body.joining_date !== null &&
+
+      body.joining_date !== '' &&
+
+      !validDate(body.joining_date)
+
+    ) {
+
+      return res.status(400).json({
+
+        error: 'joining_date must be a valid date in YYYY-MM-DD format',
+
+      });
+
+    }
+
+
+
+    valuesByColumn.full_name = fullNameResult.value;
+
+    valuesByColumn.employment_type =
+
+      body.employment_type || 'full_time';
+
+    valuesByColumn.employment_status =
+
+      body.employment_status || 'active';
+
+    valuesByColumn.joining_date =
+
+      body.joining_date || null;
+
+
+
+    const insertColumns = employeeColumns;
+
+    const insertValues = insertColumns.map(
+
+      (column) => valuesByColumn[column] ?? null
+
+    );
+
+    const placeholders = insertValues.map(
+
+      (_, index) => `$${index + 1}`
+
+    );
+
+
+
+    try {
+
+      const result = await pool.query(
+
+        `INSERT INTO employees (${insertColumns.join(', ')})
+
+         VALUES (${placeholders.join(', ')})
+
+         RETURNING
+
+           employee_id, user_id, department_id, employee_code,
+
+           full_name, work_email, phone, job_title, employment_type,
+
+           joining_date, employment_status, created_at, updated_at`,
+
+        insertValues
+
+      );
+
+
+
+      const employee = result.rows[0];
+
+
+
+      await writeAudit({
+
+        actorUserId: req.user.user_id,
+
+        action: 'employee_created',
+
+        entityType: 'employee',
+
+        details: { employeeId: String(employee.employee_id) },
+
+        ipAddress: getClientIp(req),
+
+        requestId: req.requestId,
+
+      });
+
+
+
+      res.status(201).json({ employee });
+
+    } catch (error) {
+
+      if (error.code === '23505') {
+
+        return res.status(409).json({
+
+          error: 'An employee with this employee_code or user_id already exists',
+
+        });
+
+      }
+
+
+
+      if (error.code === '23503') {
+
+        return res.status(400).json({
+
+          error: 'The specified user_id or department_id does not exist',
+
+        });
+
+      }
+
+
+
+      console.error('Employee creation failed:', error.message);
+
+      res.status(500).json({
+
+        error: 'Unable to create employee',
+
+        requestId: req.requestId,
+
+      });
+
+    }
+
+  }
+
+);
+// Update only fields explicitly provided by the caller.
+app.patch(
+
+  '/api/employees/:id',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('employees.edit'),
+
+  async (req, res) => {
+
+    const { id } = req.params;
+
+    const body = req.body ?? {};
+
+
+
+    if (!isPositiveIntegerString(id)) {
+
+      return res.status(400).json({ error: 'Invalid employee ID' });
+
+    }
+
+
+
+    const suppliedFields = employeeColumns.filter(
+
+      (column) => Object.prototype.hasOwnProperty.call(body, column)
+
+    );
+
+
+
+    if (suppliedFields.length === 0) {
+
+      return res.status(400).json({
+
+        error: 'Provide at least one supported employee field to update',
+
+      });
+
+    }
+
+
+
+    const valuesByColumn = {};
+
+
+
+    for (const field of suppliedFields) {
+
+      const value = body[field];
+
+
+
+      if (field === 'full_name') {
+
+        const result = optionalText(value, 150, field);
+
+        if (result.error || !result.value) {
+
+          return res.status(400).json({
+
+            error: result.error || 'full_name cannot be empty',
+
+          });
+
+        }
+
+        valuesByColumn[field] = result.value;
+
+      } else if (
+
+        ['employee_code', 'work_email', 'phone', 'job_title'].includes(field)
+
+      ) {
+
+        const result = optionalText(
+
+          value,
+
+          field === 'work_email' ? 254 : 150,
+
+          field
+
+        );
+
+        if (result.error) {
+
+          return res.status(400).json({ error: result.error });
+
+        }
+
+        valuesByColumn[field] = result.value;
+
+      } else if (['user_id', 'department_id'].includes(field)) {
+
+        if (value === null || value === '') {
+
+          valuesByColumn[field] = null;
+
+        } else if (!isPositiveIntegerString(value)) {
+
+          return res.status(400).json({ error: `Invalid ${field}` });
+
+        } else {
+
+          valuesByColumn[field] = String(value);
+
+        }
+
+      } else if (field === 'employment_type') {
+
+        if (value === null || value === '') {
+
+          valuesByColumn[field] = null;
+
+        } else if (!employeeTypes.has(value)) {
+
+          return res.status(400).json({ error: 'Invalid employment_type' });
+
+        } else {
+
+          valuesByColumn[field] = value;
+
+        }
+
+      } else if (field === 'employment_status') {
+
+        if (!employeeStatuses.has(value)) {
+
+          return res.status(400).json({ error: 'Invalid employment_status' });
+
+        }
+
+        valuesByColumn[field] = value;
+
+      } else if (field === 'joining_date') {
+
+        if (value === null || value === '') {
+
+          valuesByColumn[field] = null;
+
+        } else if (!validDate(value)) {
+
+          return res.status(400).json({
+
+            error: 'joining_date must be a valid date in YYYY-MM-DD format',
+
+          });
+
+        } else {
+
+          valuesByColumn[field] = value;
+
+        }
+
+      }
+
+    }
+
+
+
+    if (
+
+      valuesByColumn.work_email &&
+
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valuesByColumn.work_email)
+
+    ) {
+
+      return res.status(400).json({ error: 'Invalid work_email' });
+
+    }
+
+
+
+    const assignments = suppliedFields.map(
+
+      (column, index) => `${column} = $${index + 1}`
+
+    );
+
+    const values = suppliedFields.map((column) => valuesByColumn[column]);
+
+    values.push(id);
+
+
+
+    try {
+
+      const result = await pool.query(
+
+        `UPDATE employees
+
+         SET ${assignments.join(', ')}
+
+         WHERE employee_id = $${values.length}
+
+         RETURNING
+
+           employee_id, user_id, department_id, employee_code,
+
+           full_name, work_email, phone, job_title, employment_type,
+
+           joining_date, employment_status, created_at, updated_at`,
+
+        values
+
+      );
+
+
+
+      if (result.rowCount === 0) {
+
+        return res.status(404).json({ error: 'Employee not found' });
+
+      }
+
+
+
+      const employee = result.rows[0];
+
+
+
+      await writeAudit({
+
+        actorUserId: req.user.user_id,
+
+        action: 'employee_updated',
+
+        entityType: 'employee',
+
+        entityId: employee.employee_id,
+
+        details: {
+
+          employeeId: String(employee.employee_id),
+
+          updatedFields: suppliedFields,
+
+        },
+
+        ipAddress: getClientIp(req),
+
+        requestId: req.requestId,
+
+      });
+
+
+
+      res.json({ employee });
+
+    } catch (error) {
+
+      if (error.code === '23505') {
+
+        return res.status(409).json({
+
+          error: 'An employee with this employee_code or user_id already exists',
+
+        });
+
+      }
+
+
+
+      if (error.code === '23503') {
+
+        return res.status(400).json({
+
+          error: 'The specified user_id or department_id does not exist',
+
+        });
+
+      }
+
+
+
+      console.error('Employee update failed:', error.message);
+
+      res.status(500).json({
+
+        error: 'Unable to update employee',
+
+        requestId: req.requestId,
+
+      });
+
+    }
+
+  }
+
+);
+
+
+
+
+
+const clientStatuses = new Set(['prospect', 'active', 'inactive', 'archived']);
+const clientTextFields = ['client_name', 'company_name', 'contact_person', 'email', 'phone', 'industry', 'notes'];
+
+app.delete(
+
+  '/api/clients/:id',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('clients.delete'),
+
+  async (req, res, next) => {
+
+    try {
+
+      if (!/^[1-9]\d*$/.test(req.params.id)) {
+
+        return res.status(400).json({
+
+          error: 'Invalid client ID'
+
+        });
+
+      }
+
+
+
+      const result = await pool.query(
+
+        `DELETE FROM clients
+
+         WHERE client_id = $1
+
+         RETURNING client_id, client_name`,
+
+        [req.params.id]
+
+      );
+
+
+
+      if (result.rows.length === 0) {
+
+        return res.status(404).json({
+
+          error: 'Client not found'
+
+        });
+
+      }
+
+
+
+      const client = result.rows[0];
+
+
+
+      await writeAudit({
+
+        actorUserId: req.user.user_id,
+
+        action: 'client_deleted',
+
+        entityType: 'client',
+
+        entityId: String(client.client_id),
+
+        details: { client_name: client.client_name },
+
+        requestId: req.requestId,
+
+        ipAddress: req.ip
+
+      });
+
+
+
+      return res.json({
+
+        message: 'Client deleted successfully',
+
+        client
+
+      });
+
+    } catch (error) {
+
+      return next(error);
+
+    }
+
+  }
+
+);
+
+
+/**
+ * GET /api/clients
+ * Retrieve the list of clients.
+ */
+app.get(
+  '/api/clients',
+  requireDatabase,
+  requireAuth,
+  requirePermission('clients.view'),
+  async (req, res, next) => {
+    try {
+      const result = await pool.query(`
+        SELECT
+          client_id,
+          client_name,
+          company_name,
+          contact_person,
+          email,
+          phone,
+          industry,
+          status,
+          notes,
+          created_at,
+          updated_at
+        FROM clients
+        ORDER BY created_at DESC, client_id DESC
+      `);
+
+      return res.json({
+        clients: result.rows,
+        count: result.rows.length
+      });
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+
+// GET /api/clients/:id
+app.get(
+
+  '/api/clients/:id',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('clients.view'),
+
+  async (req, res, next) => {
+
+    try {
+
+      if (!/^[1-9]\d*$/.test(req.params.id)) {
+
+        return res.status(400).json({
+
+          error: 'Invalid client ID'
+
+        });
+
+      }
+
+
+
+      const result = await pool.query(
+
+        `SELECT
+
+           client_id,
+
+           client_name,
+
+           company_name,
+
+           contact_person,
+
+           email,
+
+           phone,
+
+           industry,
+
+           status,
+
+           notes,
+
+           created_at,
+
+           updated_at
+
+         FROM clients
+
+         WHERE client_id = $1`,
+
+        [req.params.id]
+
+      );
+
+
+
+      if (result.rows.length === 0) {
+
+        return res.status(404).json({
+
+          error: 'Client not found'
+
+        });
+
+      }
+
+
+
+      return res.json({ client: result.rows[0] });
+
+    } catch (error) {
+
+      return next(error);
+
+    }
+
+  }
+
+);
+// POST /api/clients
+app.post(
+
+  '/api/clients',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('clients.create'),
+
+  async (req, res, next) => {
+
+    try {
+
+      const body = req.body ?? {};
+
+      const clientName =
+
+        typeof body.client_name === 'string'
+
+          ? body.client_name.trim()
+
+          : '';
+
+
+
+      if (!clientName) {
+
+        return res.status(400).json({
+
+          error: 'client_name is required'
+
+        });
+
+      }
+
+
+
+      if (
+
+        body.status !== undefined &&
+
+        !clientStatuses.has(body.status)
+
+      ) {
+
+        return res.status(400).json({
+
+          error: 'Invalid client status'
+
+        });
+
+      }
+
+
+
+      const valuesByField = {};
+
+
+
+      for (const field of clientTextFields) {
+
+        if (field === 'client_name') {
+
+          valuesByField[field] = clientName;
+
+          continue;
+
+        }
+
+
+
+        const value = body[field];
+
+
+
+        if (value === undefined || value === null) {
+
+          valuesByField[field] = null;
+
+        } else if (typeof value !== 'string') {
+
+          return res.status(400).json({
+
+            error: `${field} must be a string`
+
+          });
+
+        } else {
+
+          valuesByField[field] = value.trim() || null;
+
+        }
+
+      }
+
+
+
+      const status = body.status ?? 'prospect';
+
+
+
+      const result = await pool.query(
+
+        `INSERT INTO clients (
+
+           client_name,
+
+           company_name,
+
+           contact_person,
+
+           email,
+
+           phone,
+
+           industry,
+
+           status,
+
+           notes
+
+         )
+
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+
+         RETURNING *`,
+
+        [
+
+          valuesByField.client_name,
+
+          valuesByField.company_name,
+
+          valuesByField.contact_person,
+
+          valuesByField.email,
+
+          valuesByField.phone,
+
+          valuesByField.industry,
+
+          status,
+
+          valuesByField.notes
+
+        ]
+
+      );
+
+
+
+      const client = result.rows[0];
+
+
+
+      await writeAudit({
+
+        actorUserId: req.user.user_id,
+
+        action: 'client_created',
+
+        entityType: 'client',
+
+        entityId: String(client.client_id),
+
+        details: { client_name: client.client_name },
+
+        requestId: req.requestId,
+
+        ipAddress: req.ip
+
+      });
+
+
+
+      return res.status(201).json({ client });
+
+    } catch (error) {
+
+      return next(error);
+
+    }
+
+  }
+
+);
+// PATCH /api/clients/:id
+app.patch(
+
+  '/api/clients/:id',
+
+  requireDatabase,
+
+  requireAuth,
+
+  requirePermission('clients.edit'),
+
+  async (req, res, next) => {
+
+    try {
+
+      if (!/^[1-9]\d*$/.test(req.params.id)) {
+
+        return res.status(400).json({
+
+          error: 'Invalid client ID'
+
+        });
+
+      }
+
+
+
+      const body = req.body ?? {};
+
+      const allowedFields = [...clientTextFields, 'status'];
+
+      const suppliedFields = Object.keys(body);
+
+
+
+      if (
+
+        suppliedFields.length === 0 ||
+
+        suppliedFields.some(field => !allowedFields.includes(field))
+
+      ) {
+
+        return res.status(400).json({
+
+          error: 'Provide at least one valid client field to update'
+
+        });
+
+      }
+
+
+
+      const updates = [];
+
+      const values = [];
+
+
+
+      for (const field of suppliedFields) {
+
+        const value = body[field];
+
+
+
+        if (field === 'status') {
+
+          if (!clientStatuses.has(value)) {
+
+            return res.status(400).json({
+
+              error: 'Invalid client status'
+
+            });
+
+          }
+
+
+
+          values.push(value);
+
+        } else {
+
+          if (value !== null && typeof value !== 'string') {
+
+            return res.status(400).json({
+
+              error: `${field} must be a string or null`
+
+            });
+
+          }
+
+
+
+          const normalized =
+
+            typeof value === 'string' ? value.trim() : null;
+
+
+
+          if (field === 'client_name' && !normalized) {
+
+            return res.status(400).json({
+
+              error: 'client_name cannot be empty'
+
+            });
+
+          }
+
+
+
+          values.push(
+
+            field === 'client_name' ? normalized : (normalized || null)
+
+          );
+
+        }
+
+
+
+        updates.push(`${field} = $${values.length}`);
+
+      }
+
+
+
+      values.push(req.params.id);
+
+
+
+      const result = await pool.query(
+
+        `UPDATE clients
+
+         SET ${updates.join(', ')}
+
+         WHERE client_id = $${values.length}
+
+         RETURNING *`,
+
+        values
+
+      );
+
+
+
+      if (result.rows.length === 0) {
+
+        return res.status(404).json({
+
+          error: 'Client not found'
+
+        });
+
+      }
+
+
+
+      const client = result.rows[0];
+
+
+
+      await writeAudit({
+
+        actorUserId: req.user.user_id,
+
+        action: 'client_updated',
+
+        entityType: 'client',
+
+        entityId: String(client.client_id),
+
+        details: { updated_fields: suppliedFields },
+
+        requestId: req.requestId,
+
+        ipAddress: req.ip
+
+      });
+
+
+
+      return res.json({ client });
+
+    } catch (error) {
+
+      return next(error);
+
+    }
+
+  }
+
+);
+
+// Keep the 404 handler after every API route.
+
+
+
+registerDepartmentRoutes({
+  app,
+  pool,
+  requireDatabase,
+  requireAuth,
+  requirePermission,
+  writeAudit
+});
+
+registerCandidateRoutes({
+  app,
+  pool,
+  requireDatabase,
+  requireAuth,
+  requirePermission,
+  writeAudit
+});
+
+registerInfluencerRoutes({
+  app,
+  pool,
+  requireDatabase,
+  requireAuth,
+  requirePermission,
+  writeAudit
+});
+
+/* Retainers API */
+
+const retainerStatuses = new Set([
+  'pending',
+  'active',
+  'paused',
+  'completed',
+  'cancelled'
+]);
+
+const billingFrequencies = new Set([
+  'weekly',
+  'monthly',
+  'quarterly',
+  'annually',
+  'one_time'
+]);
+
+const retainerTextFields = ['retainer_name', 'notes'];
+
+function isValidRetainerId(value) {
+  return typeof value === 'string' && /^[1-9]\d*$/.test(value);
+}
+
+function isValidRetainerDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value;
+}
+
+function validateRetainerBody(body, partial = false) {
+  const allowedFields = [
+    'client_id',
+    'retainer_name',
+    'fee_amount',
+    'currency',
+    'billing_frequency',
+    'start_date',
+    'end_date',
+    'status',
+    'notes'
+  ];
+
+  const supplied = Object.keys(body);
+
+  if (supplied.some((field) => !allowedFields.includes(field))) {
+    return { error: 'Request contains unsupported fields' };
+  }
+
+  if (partial && supplied.length === 0) {
+    return { error: 'Provide at least one field to update' };
+  }
+
+  const result = {};
+
+  for (const field of supplied) {
+    const value = body[field];
+
+    if (field === 'client_id') {
+      if (!isValidRetainerId(String(value))) {
+        return { error: 'client_id must be a positive integer' };
+      }
+      result.client_id = String(value);
+    } else if (field === 'retainer_name') {
+      if (
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.trim().length > 255
+      ) {
+        return { error: 'retainer_name must contain 1â€“255 characters' };
+      }
+      result.retainer_name = value.trim();
+    } else if (field === 'fee_amount') {
+      if (value === null || value === '') {
+        result.fee_amount = null;
+      } else if (
+        !['string', 'number'].includes(typeof value) ||
+        !Number.isFinite(Number(value)) ||
+        Number(value) < 0
+      ) {
+        return { error: 'fee_amount must be a non-negative number or null' };
+      } else {
+        result.fee_amount = String(value);
+      }
+    } else if (field === 'currency') {
+      if (typeof value !== 'string' || !/^[A-Za-z]{3}$/.test(value)) {
+        return { error: 'currency must be a three-letter currency code' };
+      }
+      result.currency = value.toUpperCase();
+    } else if (field === 'billing_frequency') {
+      if (!billingFrequencies.has(value)) {
+        return { error: 'Invalid billing_frequency' };
+      }
+      result.billing_frequency = value;
+    } else if (field === 'status') {
+      if (!retainerStatuses.has(value)) {
+        return { error: 'Invalid retainer status' };
+      }
+      result.status = value;
+    } else if (['start_date', 'end_date'].includes(field)) {
+      if (value === null || value === '') {
+        result[field] = null;
+      } else if (!isValidRetainerDate(value)) {
+        return { error: `${field} must be a valid YYYY-MM-DD date` };
+      } else {
+        result[field] = value;
+      }
+    } else if (retainerTextFields.includes(field)) {
+      if (value === null) {
+        result[field] = null;
+      } else if (
+        typeof value !== 'string' ||
+        value.length > (field === 'retainer_name' ? 255 : 10000)
+      ) {
+        return { error: `Invalid ${field}` };
+      } else {
+        result[field] = value.trim() || null;
+      }
+    }
+  }
+
+  if (!partial && !result.retainer_name) {
+    return { error: 'retainer_name is required' };
+  }
+
+  if (
+    result.start_date &&
+    result.end_date &&
+    result.end_date < result.start_date
+  ) {
+    return { error: 'end_date cannot be earlier than start_date' };
+  }
+
+  return { value: result };
+}
+
+// List retainers with pagination and optional filters.
+app.get(
+  '/api/retainers',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.view'),
+  async (req, res, next) => {
+    try {
+      const page = req.query.page === undefined ? 1 : Number(req.query.page);
+      const limit = req.query.limit === undefined ? 20 : Number(req.query.limit);
+
+      if (
+        !Number.isSafeInteger(page) || page < 1 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100
+      ) {
+        return res.status(400).json({
+          error: 'page must be positive; limit must be between 1 and 100'
+        });
+      }
+
+      const conditions = [];
+      const values = [];
+
+      if (req.query.status !== undefined) {
+        if (
+          typeof req.query.status !== 'string' ||
+          !retainerStatuses.has(req.query.status)
+        ) {
+          return res.status(400).json({ error: 'Invalid retainer status' });
+        }
+        values.push(req.query.status);
+        conditions.push(`r.status = $${values.length}`);
+      }
+
+      if (req.query.client_id !== undefined) {
+        if (!isValidRetainerId(req.query.client_id)) {
+          return res.status(400).json({ error: 'Invalid client_id' });
+        }
+        values.push(req.query.client_id);
+        conditions.push(`r.client_id = $${values.length}`);
+      }
+
+      if (req.query.search !== undefined) {
+        if (typeof req.query.search !== 'string' || req.query.search.length > 100) {
+          return res.status(400).json({ error: 'search must be at most 100 characters' });
+        }
+        values.push(`%${req.query.search.trim()}%`);
+        conditions.push(`(r.retainer_name ILIKE $${values.length} OR c.client_name ILIKE $${values.length})`);
+      }
+
+      const whereClause = conditions.length
+        ? `WHERE ${conditions.join(' AND ')}`
+        : '';
+
+      const offset = (page - 1) * limit;
+      if (!Number.isSafeInteger(offset)) {
+        return res.status(400).json({ error: 'Requested page is too large' });
+      }
+
+      const countResult = await pool.query(
+        `SELECT COUNT(*)::int AS total
+         FROM retainers r
+         JOIN clients c ON c.client_id = r.client_id
+         ${whereClause}`,
+        values
+      );
+
+      const listValues = [...values, limit, offset];
+      const result = await pool.query(
+        `SELECT r.retainer_id, r.client_id, c.client_name,
+                r.retainer_name, r.fee_amount, r.currency,
+                r.billing_frequency,
+                r.start_date::text AS start_date,
+                r.end_date::text AS end_date,
+                r.status, r.notes, r.created_at, r.updated_at
+         FROM retainers r
+         JOIN clients c ON c.client_id = r.client_id
+         ${whereClause}
+         ORDER BY r.created_at DESC, r.retainer_id DESC
+         LIMIT $${listValues.length - 1}
+         OFFSET $${listValues.length}`,
+        listValues
+      );
+
+      const total = countResult.rows[0].total;
+
+      return res.json({
+        retainers: result.rows,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit)
+        }
+      });
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+// Retrieve a single retainer.
+app.get(
+  '/api/retainers/:id',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.view'),
+  async (req, res, next) => {
+    try {
+      if (!isValidRetainerId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid retainer ID' });
+      }
+
+      const result = await pool.query(
+        `SELECT r.retainer_id, r.client_id, c.client_name,
+                r.retainer_name, r.fee_amount, r.currency,
+                r.billing_frequency,
+                r.start_date::text AS start_date,
+                r.end_date::text AS end_date,    
+                r.status, r.notes, r.created_at, r.updated_at
+         FROM retainers r
+         JOIN clients c ON c.client_id = r.client_id
+         WHERE r.retainer_id = $1`,
+        [req.params.id]
+      );
+
+      if (result.rowCount === 0) {
+        return res.status(404).json({ error: 'Retainer not found' });
+      }
+
+      return res.json({ retainer: result.rows[0] });
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+// Create a retainer.
+app.post(
+  '/api/retainers',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.create'),
+  async (req, res, next) => {
+    try {
+      const validation = validateRetainerBody(req.body ?? {});
+      if (validation.error) {
+        return res.status(400).json({ error: validation.error });
+      }
+
+      const data = validation.value;
+      const result = await pool.query(
+        `INSERT INTO retainers
+           (client_id, retainer_name, fee_amount, currency,
+            billing_frequency, start_date, end_date, status, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING
+           retainer_id,
+           client_id,
+           retainer_name,
+           fee_amount,
+           currency,
+           billing_frequency,
+           start_date::text AS start_date,
+           end_date::text AS end_date,
+           status,
+           notes,
+           created_at,
+           updated_at`,
+        [
+          data.client_id,
+          data.retainer_name,
+          data.fee_amount,
+          data.currency,
+          data.billing_frequency,
+          data.start_date,
+          data.end_date,
+          data.status,
+          data.notes
+        ]
+      );
+
+      const retainer = result.rows[0];
+
+      await writeAudit({
+        actorUserId: req.user.user_id,
+        action: 'retainer_created',
+        entityType: 'retainer',
+        entityId: String(retainer.retainer_id),
+        details: {
+          client_id: String(retainer.client_id),
+          retainer_name: retainer.retainer_name
+        },
+        ipAddress: getClientIp(req),
+        requestId: req.requestId
+      });
+
+      return res.status(201).json({ retainer });
+    } catch (error) {
+      if (error.code === '23503') {
+        return res.status(400).json({ error: 'The specified client does not exist' });
+      }
+      return next(error);
+    }
+  }
+);
+
+// Update supplied retainer fields.
+app.patch(
+  '/api/retainers/:id',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.edit'),
+  async (req, res, next) => {
+    try {
+      if (!isValidRetainerId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid retainer ID' });
+      }
+
+      const validation = validateRetainerBody(req.body ?? {}, true);
+      if (validation.error) {
+        return res.status(400).json({ error: validation.error });
+      }
+
+      const data = validation.value;
+      const fields = Object.keys(data);
+      const values = fields.map((field) => data[field]);
+      const assignments = fields.map(
+        (field, index) => `${field} = $${index + 1}`
+      );
+
+      assignments.push('updated_at = NOW()');
+      values.push(req.params.id);
+
+            const result = await pool.query(
+        `UPDATE retainers
+         SET ${assignments.join(', ')}
+         WHERE retainer_id = $${values.length}
+         RETURNING
+           retainer_id,
+           client_id,
+           retainer_name,
+           fee_amount,
+           currency,
+           billing_frequency,
+           start_date::text AS start_date,
+           end_date::text AS end_date,
+           status,
+           notes,
+           created_at,
+           updated_at`,
+        values
+      );
+
+      if (result.rowCount === 0) {
+        return res.status(404).json({ error: 'Retainer not found' });
+      }
+
+      const retainer = result.rows[0];
+
+      await writeAudit({
+        actorUserId: req.user.user_id,
+        action: 'retainer_updated',
+        entityType: 'retainer',
+        entityId: String(retainer.retainer_id),
+        details: { updated_fields: fields },
+        ipAddress: getClientIp(req),
+        requestId: req.requestId
+      });
+
+      return res.json({ retainer });
+    } catch (error) {
+      if (error.code === '23503') {
+        return res.status(400).json({ error: 'The specified client does not exist' });
+      }
+      return next(error);
+    }
+  }
+);
+
+// Delete a retainer.
+app.delete(
+  '/api/retainers/:id',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.delete'),
+  async (req, res, next) => {
+    try {
+      if (!isValidRetainerId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid retainer ID' });
+      }
+
+      const result = await pool.query(
+        `DELETE FROM retainers
+         WHERE retainer_id = $1
+         RETURNING retainer_id, client_id, retainer_name`,
+        [req.params.id]
+      );
+
+      if (result.rowCount === 0) {
+        return res.status(404).json({ error: 'Retainer not found' });
+      }
+
+      const retainer = result.rows[0];
+
+      await writeAudit({
+        actorUserId: req.user.user_id,
+        action: 'retainer_deleted',
+        entityType: 'retainer',
+        entityId: String(retainer.retainer_id),
+        details: {
+          client_id: String(retainer.client_id),
+          retainer_name: retainer.retainer_name
+        },
+        ipAddress: getClientIp(req),
+        requestId: req.requestId
+      });
+
+      return res.json({
+        message: 'Retainer deleted successfully',
+        retainer
+      });
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Route not found', requestId: req.requestId });
+});
+
+// Keep the error handler after the 404 handler.
+app.use((error, _req, res, _next) => {
+  console.error('Unhandled API error:', error.message);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+const server = app.listen(port, () => {
+  console.log(`Brandorra API listening on http://localhost:${port}`);
+  if (missingDbValues.length > 0) {
+    console.warn(`Database is not configured. Missing: ${missingDbValues.join(', ')}`);
+  }
+});
+
+async function shutdown(signal) {
+  console.log(`${signal} received; shutting down Brandorra API...`);
+  server.close(async () => {
+    try {
+      if (pool) await pool.end();
+    } finally {
+      process.exit(0);
+    }
+  });
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+

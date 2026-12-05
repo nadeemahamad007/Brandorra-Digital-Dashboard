@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+private_uploads/
+*.backup*
+dashboard-inspection.txt
+payroll-component-inspect.txt
+payroll_component_inspection.txt
+salary-panel-snippet.txt
+design-reference.png
+inspect-active-candidates.js

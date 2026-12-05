@@ -1,0 +1,2 @@
+﻿full_name,email,source_platform,hiring_status
+Invalid CSV Test,invalid.csv@example.com,linkedin,wrong_status

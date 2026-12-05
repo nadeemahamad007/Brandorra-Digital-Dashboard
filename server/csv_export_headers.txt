@@ -1,0 +1,24 @@
+HTTP/1.1 200 OK
+Content-Security-Policy: default-src 'self';base-uri 'self';font-src 'self' https: data:;form-action 'self';frame-ancestors 'self';img-src 'self' data:;object-src 'none';script-src 'self';script-src-attr 'none';style-src 'self' https: 'unsafe-inline';upgrade-insecure-requests
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+X-Request-ID: 19184ead-6ee9-4c5e-8120-abffe117e367
+Content-Type: text/csv; charset=utf-8
+Content-Disposition: attachment; filename="brandorra_candidates.csv"
+Content-Length: 1272
+ETag: W/"4f8-q30AGNNxdizilrFMCq4WIWSxTLg"
+Date: Tue, 10 Nov 2026 19:10:55 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+

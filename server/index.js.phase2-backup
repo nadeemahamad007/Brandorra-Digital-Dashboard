@@ -1,0 +1,86 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import pg from 'pg';
+
+const { Pool } = pg;
+const app = express();
+const port = Number(process.env.PORT || 4000);
+const allowedOrigin = process.env.FRONTEND_ORIGIN || 'http://localhost:5173';
+
+const requiredDbValues = ['DB_HOST', 'DB_PORT', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'];
+const missingDbValues = requiredDbValues.filter((key) => !process.env[key]);
+
+app.disable('x-powered-by');
+app.use(helmet());
+app.use(cors({ origin: allowedOrigin }));
+app.use(express.json({ limit: '1mb' }));
+
+let pool = null;
+if (missingDbValues.length === 0) {
+  pool = new Pool({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT || 5432),
+    database: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: true } : false,
+    max: 10,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+  });
+  pool.on('error', (error) => {
+    // Do not log credentials or connection strings.
+    console.error('Unexpected idle PostgreSQL client error:', error.message);
+  });
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ service: 'brandorra-dashboard-api', status: 'ok' });
+});
+
+app.get('/api/health/db', async (_req, res) => {
+  if (!pool) {
+    return res.status(503).json({
+      status: 'not_configured',
+      message: 'Database environment variables are missing. Configure server/.env using server/.env.example.',
+      missing: missingDbValues,
+    });
+  }
+
+  try {
+    const result = await pool.query('SELECT current_database() AS database, NOW() AS checked_at');
+    return res.json({ status: 'connected', ...result.rows[0] });
+  } catch (error) {
+    // Return a safe message to clients; keep detailed diagnostics in the server terminal.
+    console.error('Database health check failed:', error.message);
+    return res.status(503).json({ status: 'disconnected', message: 'Could not connect to PostgreSQL. Check server/.env and confirm PostgreSQL is running.' });
+  }
+});
+
+app.use((req, res) => {
+  res.status(404).json({ error: 'Route not found' });
+});
+
+app.use((error, _req, res, _next) => {
+  console.error('Unhandled API error:', error.message);
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+const server = app.listen(port, () => {
+  console.log(`Brandorra API listening on http://localhost:${port}`);
+  if (missingDbValues.length > 0) {
+    console.warn(`Database is not configured yet. Missing: ${missingDbValues.join(', ')}`);
+  }
+});
+
+async function shutdown(signal) {
+  console.log(`${signal} received; shutting down Brandorra API...`);
+  server.close(async () => {
+    if (pool) await pool.end();
+    process.exit(0);
+  });
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
