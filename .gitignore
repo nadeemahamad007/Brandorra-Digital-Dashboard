@@ -11,3 +11,8 @@ payroll_component_inspection.txt
 salary-panel-snippet.txt
 design-reference.png
 inspect-active-candidates.js
+
+# Local credentials and recovery codes — never commit
+User and Password.txt
+vercel-recovery-codes-*.txt
+*.recovery-codes.txt
