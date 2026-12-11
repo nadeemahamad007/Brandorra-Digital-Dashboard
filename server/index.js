@@ -18,6 +18,7 @@ import { registerPayrollRoutes } from './payroll.routes.js';
 import { registerNotificationRoutes } from './notifications.routes.js';
 import { registerIfscRoutes } from './ifsc.routes.js';
 import { registerOwnerConsoleRoutes } from './owner.routes.js';
+import { registerAdminMigrationRoutes } from './admin.migrations.routes.js';
 import cors from 'cors';
 
 import helmet from 'helmet';
@@ -4211,6 +4212,13 @@ registerOwnerConsoleRoutes({
   pool,
   requireDatabase,
   requireAuth
+});
+registerAdminMigrationRoutes({
+  app,
+  pool,
+  requireDatabase,
+  requireAuth,
+  requirePrimaryOwner
 });
 /* Retainers API */
 
