@@ -902,6 +902,37 @@ export async function updateSalaryStructure(token, id, salaryData) {
   });
 }
 
+export async function deleteSalaryStructure(token, id) {
+  return apiRequest(`/api/payroll/salary-structures/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+// In-app notifications
+export async function getNotifications(token, limit = 20) {
+  return apiRequest(`/api/notifications?limit=${limit}`, { token });
+}
+
+export async function markNotificationRead(token, id) {
+  return apiRequest(`/api/notifications/${id}/read`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export async function markAllNotificationsRead(token) {
+  return apiRequest('/api/notifications/read-all', {
+    method: 'POST',
+    token,
+  });
+}
+
+// Bank lookup by IFSC (bank name + branch auto-fill).
+export async function lookupIfsc(token, code) {
+  return apiRequest(`/api/ifsc/${encodeURIComponent(code)}`, { token });
+}
+
 // Salary advances
 export async function getAdvanceRequests(token, params = {}) {
   const query = new URLSearchParams(params).toString();
@@ -934,3 +965,209 @@ export async function downloadPayslip(token, payslipId) {
   return apiBlobRequest(`/api/payroll/payslips/${payslipId}/download`, token);
 }
 
+export async function downloadPayrollPayslip(token, payrollId) {
+  return apiBlobRequest(`/api/payroll/${payrollId}/payslip`, token);
+}
+
+
+// Owner Console
+export async function getOwnerOverview(token) {
+  return apiRequest('/api/owner/overview', { token });
+}
+
+export async function getOwnerIntegrations(token) {
+  return apiRequest('/api/owner/integrations', { token });
+}
+
+export async function saveOwnerIntegration(token, provider, data) {
+  return apiRequest(`/api/owner/integrations/${provider}`, {
+    method: 'PUT',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function disconnectOwnerIntegration(token, provider) {
+  return apiRequest(`/api/owner/integrations/${provider}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function getOwnerRequisitions(token) {
+  return apiRequest('/api/owner/requisitions', { token });
+}
+
+export async function createOwnerRequisition(token, data) {
+  return apiRequest('/api/owner/requisitions', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateOwnerRequisition(token, id, data) {
+  return apiRequest(`/api/owner/requisitions/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteOwnerRequisition(token, id) {
+  return apiRequest(`/api/owner/requisitions/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function getOwnerWhatsappTemplates(token) {
+  return apiRequest('/api/owner/whatsapp/templates', { token });
+}
+
+export async function createOwnerWhatsappTemplate(token, data) {
+  return apiRequest('/api/owner/whatsapp/templates', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateOwnerWhatsappTemplate(token, id, data) {
+  return apiRequest(`/api/owner/whatsapp/templates/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteOwnerWhatsappTemplate(token, id) {
+  return apiRequest(`/api/owner/whatsapp/templates/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function getOwnerWhatsappBroadcasts(token) {
+  return apiRequest('/api/owner/whatsapp/broadcasts', { token });
+}
+
+export async function createOwnerWhatsappBroadcast(token, data) {
+  return apiRequest('/api/owner/whatsapp/broadcasts', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateOwnerWhatsappBroadcast(token, id, data) {
+  return apiRequest(`/api/owner/whatsapp/broadcasts/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteOwnerWhatsappBroadcast(token, id) {
+  return apiRequest(`/api/owner/whatsapp/broadcasts/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function getOwnerInstagramAssignments(token) {
+  return apiRequest('/api/owner/instagram/assignments', { token });
+}
+
+export async function createOwnerInstagramAssignment(token, data) {
+  return apiRequest('/api/owner/instagram/assignments', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateOwnerInstagramAssignment(token, id, data) {
+  return apiRequest(`/api/owner/instagram/assignments/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteOwnerInstagramAssignment(token, id) {
+  return apiRequest(`/api/owner/instagram/assignments/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function getOwnerFacebookLeads(token) {
+  return apiRequest('/api/owner/facebook/leads', { token });
+}
+
+export async function createOwnerFacebookLead(token, data) {
+  return apiRequest('/api/owner/facebook/leads', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateOwnerFacebookLead(token, id, data) {
+  return apiRequest(`/api/owner/facebook/leads/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteOwnerFacebookLead(token, id) {
+  return apiRequest(`/api/owner/facebook/leads/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function getOwnerSheets(token) {
+  return apiRequest('/api/owner/sheets', { token });
+}
+
+export async function createOwnerSheet(token, data) {
+  return apiRequest('/api/owner/sheets', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateOwnerSheet(token, id, data) {
+  return apiRequest(`/api/owner/sheets/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteOwnerSheet(token, id) {
+  return apiRequest(`/api/owner/sheets/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function runOwnerSheetSync(token, id, data = {}) {
+  return apiRequest(`/api/owner/sheets/${id}/sync`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function getOwnerSheetLogs(token, id) {
+  return apiRequest(`/api/owner/sheets/${id}/logs`, { token });
+}
+
+export async function getOwnerSheetSyncLogs(token) {
+  return apiRequest('/api/owner/sheet-sync-logs', { token });
+}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Login from './components/Login';
 import {
   login as apiLogin,
@@ -60,6 +60,8 @@ import {
   getSalaryStructures,
   getAdvanceRequests,
   getMyPayslips,
+  downloadPayslip,
+  downloadPayrollPayslip,
   createPayrollRecord,
   updatePayrollRecord,
   submitPayrollForApproval,
@@ -67,19 +69,23 @@ import {
   markPayrollPaid,
   createSalaryStructure,
   updateSalaryStructure,
+  deleteSalaryStructure,
   createAdvanceRequest,
   reviewAdvanceRequest,
+  getNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  lookupIfsc,
   getOwners,
   createOwner,
   promoteOwner,
   deleteOwner,
-  getPfPolicy,
-  updatePfPolicy,
-  getPfEmployees,
-  updatePfEmployee,  changePassword,
+  changePassword,
+  API_BASE_URL,
 } from './services/api';
 import { createRoot } from 'react-dom/client';
-import { LayoutDashboard, Users, FolderKanban, CalendarDays, UserRound, Wallet, Clock3, BriefcaseBusiness, Megaphone, ChartNoAxesCombined, Settings, Search, Bell, ChevronDown,ChevronLeft, ChevronRight, Plus, ArrowUpRight, IndianRupee, CircleAlert, CheckCircle2, FileText, Upload, SlidersHorizontal, Menu, X, MoreHorizontal, Eye, Download, Filter, Camera, Pencil, Trash2, CalendarClock, Building2, ListTodo } from 'lucide-react';
+import { OwnerConsole } from './owner-console';
+import { LayoutDashboard, Users, FolderKanban, CalendarDays, UserRound, Wallet, Clock3, BriefcaseBusiness, Megaphone, ChartNoAxesCombined, Settings, Search, Bell, ChevronDown,ChevronLeft, ChevronRight, Plus, ArrowUpRight, IndianRupee, CircleAlert, CheckCircle2, FileText, Upload, SlidersHorizontal, Menu, X, MoreHorizontal, Eye, Download, Filter, Camera, Pencil, Trash2, CalendarClock, Building2, ListTodo, ShieldCheck } from 'lucide-react';
 import logo from './assets/brandorra-logo.jpeg';
 import brandorraBanner from './assets/brandorra-banner.png';
 import './styles.css';
@@ -88,11 +94,11 @@ const nav = [
   ['Dashboard',LayoutDashboard],['Clients & Retainers',Building2],['Projects & Campaigns',FolderKanban],['Content Calendar',CalendarDays],['Employees',Users],['Payroll',Wallet],['Attendance & Leave',Clock3],['Recruitment & Resumes',BriefcaseBusiness],['Influencers',Megaphone],['Reports & Analytics',ChartNoAxesCombined],['Settings',Settings]
 ];
 const clients = [
-  {name:'Zivora Fashion',service:'Social Media + Ads',retainer:'?1,00,000',billing:'1st of month',manager:'Aman Gupta',status:'Active'},
-  {name:'Urban Bites',service:'Content + SEO',retainer:'?75,000',billing:'5th of month',manager:'Neha Singh',status:'Active'},
-  {name:'FitLife',service:'Meta Ads',retainer:'?50,000',billing:'10th of month',manager:'Ayan Khan',status:'Active'},
-  {name:'TechNova',service:'Web/App Dev',retainer:'?1,20,000',billing:'12th of month',manager:'Priya Kapoor',status:'Active'},
-  {name:'HomeCraft',service:'Content + Shoots',retainer:'?60,000',billing:'20th of month',manager:'Rohit Malhotra',status:'Onboarding'}
+  {name:'Zivora Fashion',service:'Social Media + Ads',retainer:'₹1,00,000',billing:'1st of month',manager:'Aman Gupta',status:'Active'},
+  {name:'Urban Bites',service:'Content + SEO',retainer:'₹75,000',billing:'5th of month',manager:'Neha Singh',status:'Active'},
+  {name:'FitLife',service:'Meta Ads',retainer:'₹50,000',billing:'10th of month',manager:'Ayan Khan',status:'Active'},
+  {name:'TechNova',service:'Web/App Dev',retainer:'₹1,20,000',billing:'12th of month',manager:'Priya Kapoor',status:'Active'},
+  {name:'HomeCraft',service:'Content + Shoots',retainer:'₹60,000',billing:'20th of month',manager:'Rohit Malhotra',status:'Onboarding'}
 ];
 const initialCandidates = [
   {name:'Rahul P.',role:'Graphic Designer',experience:'3 yrs',ctc:'4.5 LPA',source:'LinkedIn',status:'Shortlisted',skills:'Photoshop, Illustrator, Figma',email:'rahul.p@example.com',phone:'+91 98765 43210'},
@@ -112,19 +118,40 @@ const tasks = [
   {title:'SEO Reports',client:'Urban Bites',tag:'SEO',priority:'Low',date:'23 Oct',stage:'Completed'}
 ];
 const creators = [
-  {handle:'@neha.lifestyle',category:'Fashion',location:'Mumbai',followers:'1.2M',er:'4.8%',rate:'?25,000',status:'Contacted'},
-  {handle:'@mumbaifoodie',category:'Food',location:'Mumbai',followers:'250K',er:'5.2%',rate:'?35,000',status:'Negotiating'},
-  {handle:'@travelwithkiran',category:'Travel',location:'Pune',followers:'180K',er:'4.1%',rate:'?30,000',status:'Confirmed'},
-  {handle:'@fit_ankit',category:'Fitness',location:'Indore',followers:'300K',er:'3.9%',rate:'?40,000',status:'Contacted'}
+  {handle:'@neha.lifestyle',category:'Fashion',location:'Mumbai',followers:'1.2M',er:'4.8%',rate:'₹25,000',status:'Contacted'},
+  {handle:'@mumbaifoodie',category:'Food',location:'Mumbai',followers:'250K',er:'5.2%',rate:'₹35,000',status:'Negotiating'},
+  {handle:'@travelwithkiran',category:'Travel',location:'Pune',followers:'180K',er:'4.1%',rate:'₹30,000',status:'Confirmed'},
+  {handle:'@fit_ankit',category:'Fitness',location:'Indore',followers:'300K',er:'3.9%',rate:'₹40,000',status:'Contacted'}
 ];
 const money = v => v;
+
+// Payslip download name: Employee Name - Month Year - Company.pdf
+const payslipDownloadName = (fullName, periodEnd) => {
+  const safePart = (value) => String(value || '')
+    .replace(/[<>:"/\\|?*\u0000-\u001F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const monthLabel = (() => {
+    const raw = String(periodEnd || '').slice(0, 10);
+    if (!raw) return 'Payslip';
+    const date = new Date(`${raw}T00:00:00`);
+    if (Number.isNaN(date.getTime())) return 'Payslip';
+    return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  })();
+
+  return [
+    safePart(fullName) || 'Employee',
+    monthLabel,
+    'Brandorra Digital'
+  ].join(' - ') + '.pdf';
+};
 function Reports({ clientRecords = [], employeeRecords = [], candidateRecords = [], candidateDataLoaded = false, projectRecords = [], campaignRecords = [], calendarEvents = [], attendanceRecords = [], influencerRecords = [], retainerRecords = [], tasksState = [] }) {
   const safeCount = (items) => Array.isArray(items) ? items.length : 0;
   const metrics = [
     { label: 'Clients', value: safeCount(clientRecords), detail: 'Client records' },
     { label: 'Employees', value: safeCount(employeeRecords), detail: 'Employee records' },
     { label: 'Projects', value: safeCount(projectRecords), detail: 'Project records' },
-    { label: 'Candidates', value: candidateDataLoaded ? safeCount(candidateRecords) : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â', detail: candidateDataLoaded ? 'Live records loaded' : 'Waiting for candidate data' },
+    { label: 'Candidates', value: candidateDataLoaded ? safeCount(candidateRecords) : '—', detail: candidateDataLoaded ? 'Live records loaded' : 'Waiting for candidate data' },
     { label: 'Influencers', value: safeCount(influencerRecords), detail: 'Creator records' },
     { label: 'Attendance', value: safeCount(attendanceRecords), detail: 'Records in selected date range' },
     { label: 'Calendar events', value: safeCount(calendarEvents), detail: 'Scheduled content events' },
@@ -209,14 +236,6 @@ function SettingsPage({ authToken, authUser, toast, onLogout }) {
   });
   const [savingOwner, setSavingOwner] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
-  const [pfPolicy, setPfPolicy] = useState({
-    voluntary_pf_enabled: false,
-    default_employee_rate: '',
-    default_employer_rate: '',
-    effective_from: '',
-  });
-  const [pfLoading, setPfLoading] = useState(false);
-  const [pfSaving, setPfSaving] = useState(false);
 
 
   const isOwner = (authUser?.roles || []).some(
@@ -227,63 +246,6 @@ function SettingsPage({ authToken, authUser, toast, onLogout }) {
     isOwner &&
     String(authUser?.email || '').trim().toLowerCase() === 'digitalbrandorra@gmail.com';
 
-  const loadPfPolicy = async () => {
-    if (!isPrimaryOwner) return;
-    setPfLoading(true);
-    try {
-      const policy = await getPfPolicy(authToken);
-      setPfPolicy({
-        voluntary_pf_enabled: Boolean(policy.voluntary_pf_enabled),
-        default_employee_rate: policy.default_employee_rate ?? '',
-        default_employer_rate: policy.default_employer_rate ?? '',
-        effective_from: policy.effective_from
-          ? String(policy.effective_from).slice(0, 10) : '',
-      });
-    } catch (error) {
-      toast(error.message || 'Unable to load PF settings.');
-    } finally {
-      setPfLoading(false);
-    }
-  };
-
-  const handleSavePfPolicy = async event => {
-    event.preventDefault();
-    if (!isPrimaryOwner) return;
-
-    const employeeRate = pfPolicy.default_employee_rate === ''
-      ? null : Number(pfPolicy.default_employee_rate);
-    const employerRate = pfPolicy.default_employer_rate === ''
-      ? null : Number(pfPolicy.default_employer_rate);
-
-    if (!pfPolicy.effective_from ||
-        [employeeRate, employerRate].some(rate =>
-          rate !== null && (!Number.isFinite(rate) || rate < 0 || rate > 100)
-        )) {
-      toast('Enter a valid effective date and rates between 0 and 100.');
-      return;
-    }
-
-    setPfSaving(true);
-    try {
-      const updated = await updatePfPolicy(authToken, {
-        voluntary_pf_enabled: pfPolicy.voluntary_pf_enabled,
-        default_employee_rate: employeeRate,
-        default_employer_rate: employerRate,
-        effective_from: pfPolicy.effective_from,
-      });
-      setPfPolicy({
-        voluntary_pf_enabled: Boolean(updated.voluntary_pf_enabled),
-        default_employee_rate: updated.default_employee_rate ?? '',
-        default_employer_rate: updated.default_employer_rate ?? '',
-        effective_from: String(updated.effective_from).slice(0, 10),
-      });
-      toast('Voluntary PF settings saved.');
-    } catch (error) {
-      toast(error.message || 'Unable to save PF settings.');
-    } finally {
-      setPfSaving(false);
-    }
-  };
   const loadOwners = async () => {
     if (!isOwner) return;
     setOwnersLoading(true);
@@ -301,118 +263,7 @@ function SettingsPage({ authToken, authUser, toast, onLogout }) {
     loadOwners();
   }, [authToken, isOwner]);
 
-  useEffect(() => {
-    loadPfPolicy();
-  }, [authToken, isPrimaryOwner]);
 
-  const [pfEmployees, setPfEmployees] = useState([]);
-  const [pfEmployeesLoading, setPfEmployeesLoading] = useState(false);
-  const [pfEmployeeSavingId, setPfEmployeeSavingId] = useState(null);
-  const [selectedPfEmployeeId, setSelectedPfEmployeeId] = useState('');
-  const [pfEmployeeForm, setPfEmployeeForm] = useState({
-    voluntary_pf_enabled: false,
-    employee_contribution_rate: '',
-    employer_contribution_rate: '',
-    effective_from: '',
-  });
-
-  const syncPfEmployeeForm = (row) => {
-    if (!row) {
-      setPfEmployeeForm({
-        voluntary_pf_enabled: false,
-        employee_contribution_rate: '',
-        employer_contribution_rate: '',
-        effective_from: '',
-      });
-      return;
-    }
-    setPfEmployeeForm({
-      voluntary_pf_enabled: Boolean(row.voluntary_pf_enabled),
-      employee_contribution_rate: row.employee_contribution_rate ?? '',
-      employer_contribution_rate: row.employer_contribution_rate ?? '',
-      effective_from: row.effective_from ? String(row.effective_from).slice(0, 10) : '',
-    });
-  };
-
-  const loadPfEmployees = async (preferredId = null) => {
-    if (!isPrimaryOwner) return;
-    setPfEmployeesLoading(true);
-    try {
-      const [pfRes, empRes] = await Promise.all([
-        getPfEmployees(authToken),
-        getEmployees(authToken),
-      ]);
-      const pfMap = new Map(
-        (pfRes?.records || []).map(r => [String(r.employee_id), r])
-      );
-      const merged = (empRes?.employees || [])
-        .filter(e => String(e.employment_status || 'active').toLowerCase() === 'active')
-        .map(e => {
-          const existing = pfMap.get(String(e.employee_id));
-          return {
-            employee_id: e.employee_id,
-            full_name: e.full_name,
-            employee_code: e.employee_code,
-            voluntary_pf_enabled: existing ? Boolean(existing.voluntary_pf_enabled) : false,
-            employee_contribution_rate: existing?.employee_contribution_rate ?? '',
-            employer_contribution_rate: existing?.employer_contribution_rate ?? '',
-            effective_from: existing?.effective_from ? String(existing.effective_from).slice(0, 10) : '',
-          };
-        });
-      setPfEmployees(merged);
-      const targetId = preferredId ?? (selectedPfEmployeeId || (merged[0] ? String(merged[0].employee_id) : ''));
-      setSelectedPfEmployeeId(targetId);
-      syncPfEmployeeForm(merged.find(item => String(item.employee_id) === String(targetId)) || null);
-    } catch (error) {
-      toast(error.message || 'Unable to load employee PF settings.');
-    } finally {
-      setPfEmployeesLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadPfEmployees();
-  }, [authToken, isPrimaryOwner]);
-
-  const handleSelectPfEmployee = (empId) => {
-    setSelectedPfEmployeeId(empId);
-    const found = pfEmployees.find(item => String(item.employee_id) === String(empId)) || null;
-    syncPfEmployeeForm(found);
-  };
-
-  const handleSavePfEmployee = async (event) => {
-    event.preventDefault();
-    if (!isPrimaryOwner || !selectedPfEmployeeId) return;
-
-    const empRate = pfEmployeeForm.employee_contribution_rate === ''
-      ? null : Number(pfEmployeeForm.employee_contribution_rate);
-    const erRate = pfEmployeeForm.employer_contribution_rate === ''
-      ? null : Number(pfEmployeeForm.employer_contribution_rate);
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(pfEmployeeForm.effective_from || '') ||
-        [empRate, erRate].some(rate =>
-          rate !== null && (!Number.isFinite(rate) || rate < 0 || rate > 100)
-        )) {
-      toast('Enter a valid effective date and rates between 0 and 100.');
-      return;
-    }
-
-    setPfEmployeeSavingId(selectedPfEmployeeId);
-    try {
-      await updatePfEmployee(authToken, selectedPfEmployeeId, {
-        voluntary_pf_enabled: Boolean(pfEmployeeForm.voluntary_pf_enabled),
-        employee_contribution_rate: empRate,
-        employer_contribution_rate: erRate,
-        effective_from: pfEmployeeForm.effective_from,
-      });
-      await loadPfEmployees(selectedPfEmployeeId);
-      toast('Employee PF settings saved.');
-    } catch (error) {
-      toast(error.message || 'Unable to save employee PF settings.');
-    } finally {
-      setPfEmployeeSavingId(null);
-    }
-  };
 
   const handleCreateOwner = async event => {
     event.preventDefault();
@@ -713,154 +564,6 @@ function SettingsPage({ authToken, authUser, toast, onLogout }) {
       )}
 
       <section style={cardStyle}>
-              {isPrimaryOwner && (
-        <section style={cardStyle}>
-          <h3>Provident Fund (PF) Settings</h3>
-          <p className="muted">Control the organisation's voluntary PF facility.</p>
-          <form onSubmit={handleSavePfPolicy}>
-            <label style={fieldStyle}>
-              Enable voluntary PF?
-              <select
-                value={pfPolicy.voluntary_pf_enabled ? 'yes' : 'no'}
-                onChange={e => setPfPolicy(prev => ({
-                  ...prev, voluntary_pf_enabled: e.target.value === 'yes'
-                }))}
-                disabled={pfLoading || pfSaving}
-              >
-                <option value="no">No — Disabled</option>
-                <option value="yes">Yes — Enabled</option>
-              </select>
-            </label>
-
-            {pfPolicy.voluntary_pf_enabled && (
-              <div className="form-grid">
-                <label style={fieldStyle}>
-                  Employee contribution rate (%)
-                  <input type="number" min="0" max="100" step="0.01"
-                    value={pfPolicy.default_employee_rate}
-                    onChange={e => setPfPolicy(prev => ({
-                      ...prev, default_employee_rate: e.target.value
-                    }))} />
-                </label>
-                <label style={fieldStyle}>
-                  Employer contribution rate (%)
-                  <input type="number" min="0" max="100" step="0.01"
-                    value={pfPolicy.default_employer_rate}
-                    onChange={e => setPfPolicy(prev => ({
-                      ...prev, default_employer_rate: e.target.value
-                    }))} />
-                </label>
-                <label style={fieldStyle}>
-                  Effective from
-                  <input type="date" value={pfPolicy.effective_from}
-                    onChange={e => setPfPolicy(prev => ({
-                      ...prev, effective_from: e.target.value
-                    }))} />
-                </label>
-              </div>
-            )}
-
-            <button className="btn btn-primary" type="submit"
-              disabled={pfLoading || pfSaving}>
-              {pfSaving ? 'Saving...' : 'Save PF Settings'}
-            </button>
-          </form>
-        </section>
-      )}
-        <section style={cardStyle}>
-          <h3>Employee PF Settings</h3>
-          <p className="muted">Configure individual employee voluntary PF preferences (Primary Owner only).</p>
-          {pfEmployeesLoading ? (
-            <p className="muted">Loading employee PF settings...</p>
-          ) : pfEmployees.length === 0 ? (
-            <p className="muted">No active employees found.</p>
-          ) : (
-            <form onSubmit={handleSavePfEmployee}>
-              <div className="form-grid">
-                <label style={fieldStyle}>
-                  Employee
-                  <select
-                    value={selectedPfEmployeeId}
-                    onChange={e => handleSelectPfEmployee(e.target.value)}
-                    disabled={pfEmployeeSavingId !== null}
-                  >
-                    {pfEmployees.map(emp => (
-                      <option key={emp.employee_id} value={emp.employee_id}>
-                        {emp.full_name + (emp.employee_code ? ' (' + emp.employee_code + ')' : '')}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label style={fieldStyle}>
-                  Voluntary PF enabled?
-                  <select
-                    value={pfEmployeeForm.voluntary_pf_enabled ? 'yes' : 'no'}
-                    onChange={e => setPfEmployeeForm(prev => ({
-                      ...prev, voluntary_pf_enabled: e.target.value === 'yes'
-                    }))}
-                    disabled={pfEmployeeSavingId !== null}
-                  >
-                    <option value="no">No — Disabled</option>
-                    <option value="yes">Yes — Enabled</option>
-                  </select>
-                </label>
-
-                <label style={fieldStyle}>
-                  Employee contribution rate (%)
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.01"
-                    placeholder="Optional"
-                    value={pfEmployeeForm.employee_contribution_rate}
-                    onChange={e => setPfEmployeeForm(prev => ({
-                      ...prev, employee_contribution_rate: e.target.value
-                    }))}
-                    disabled={pfEmployeeSavingId !== null}
-                  />
-                </label>
-
-                <label style={fieldStyle}>
-                  Employer contribution rate (%)
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.01"
-                    placeholder="Optional"
-                    value={pfEmployeeForm.employer_contribution_rate}
-                    onChange={e => setPfEmployeeForm(prev => ({
-                      ...prev, employer_contribution_rate: e.target.value
-                    }))}
-                    disabled={pfEmployeeSavingId !== null}
-                  />
-                </label>
-
-                <label style={fieldStyle}>
-                  Effective from
-                  <input
-                    type="date"
-                    value={pfEmployeeForm.effective_from}
-                    onChange={e => setPfEmployeeForm(prev => ({
-                      ...prev, effective_from: e.target.value
-                    }))}
-                    disabled={pfEmployeeSavingId !== null}
-                  />
-                </label>
-              </div>
-
-              <button
-                className="btn btn-primary"
-                type="submit"
-                disabled={pfEmployeeSavingId !== null || !selectedPfEmployeeId}
-              >
-                {pfEmployeeSavingId !== null ? 'Saving...' : 'Save Employee PF'}
-              </button>
-            </form>
-          )}
-        </section>
 <h3>Session</h3>
         <p className="muted">Sign out of your current Brandorra account.</p>
         <button className="btn btn-outline" type="button" onClick={onLogout}>
@@ -870,6 +573,32 @@ function SettingsPage({ authToken, authUser, toast, onLogout }) {
     </div>
   );
 }
+
+const formatNotificationTime = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const diffMinutes = Math.floor((Date.now() - date.getTime()) / 60000);
+  if (diffMinutes < 1) return 'Just now';
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  if (diffMinutes < 24 * 60) return `${Math.floor(diffMinutes / 60)}h ago`;
+  if (diffMinutes < 7 * 24 * 60) return `${Math.floor(diffMinutes / (24 * 60))}d ago`;
+
+  return date.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+};
+
+const notificationIcon = (category) => {
+  const key = String(category || '').toLowerCase();
+  if (key === 'leave') return <CalendarDays size={15} />;
+  if (key === 'attendance') return <Clock3 size={15} />;
+  if (key === 'payroll') return <Wallet size={15} />;
+  return <Bell size={15} />;
+};
 
 function App() {
   const [authToken, setAuthToken] = useState(
@@ -945,7 +674,152 @@ function App() {
     setAuthToken('');
     setAuthUser(null);
     setAuthError('');
+    setNotifications([]);
+    setNotificationUnread(0);
+    setNotificationsOpen(false);
     setActive('Dashboard');
+  };
+
+  const [notifications, setNotifications] = useState([]);
+  const [notificationUnread, setNotificationUnread] = useState(0);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!authToken) {
+      setNotifications([]);
+      setNotificationUnread(0);
+      return;
+    }
+
+    let cancelled = false;
+
+    const load = async (showSpinner = false) => {
+      if (showSpinner) setNotificationsLoading(true);
+
+      try {
+        const result = await getNotifications(authToken, 20);
+        if (!cancelled) {
+          setNotifications(Array.isArray(result.notifications) ? result.notifications : []);
+          setNotificationUnread(Number(result.unread_count) || 0);
+        }
+      } catch {
+        // Notifications are non-critical; keep the previous list on failure.
+      } finally {
+        if (!cancelled && showSpinner) setNotificationsLoading(false);
+      }
+    };
+
+    load(true);
+    const timer = setInterval(() => load(false), 45000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [authToken]);
+
+  const openNotification = async (notification) => {
+    setNotificationsOpen(false);
+    if (notification.tab) setActive(notification.tab);
+
+    if (notification.is_read) return;
+
+    setNotifications(prev => prev.map(item =>
+      item.notification_id === notification.notification_id
+        ? { ...item, is_read: true }
+        : item
+    ));
+    setNotificationUnread(count => Math.max(0, count - 1));
+
+    try {
+      await markNotificationRead(authToken, notification.notification_id);
+    } catch {
+      // The badge will correct itself on the next poll.
+    }
+  };
+
+  const markAllRead = async () => {
+    setNotifications(prev => prev.map(item => ({ ...item, is_read: true })));
+    setNotificationUnread(0);
+
+    try {
+      await markAllNotificationsRead(authToken);
+    } catch {
+      // The next poll restores the real state if the update failed.
+    }
+  };
+
+  const [ifscStatus, setIfscStatus] = useState({
+    employee: { loading: false, message: '' },
+    payroll: { loading: false, message: '' }
+  });
+  const ifscRequests = useRef({ employee: '', payroll: '' });
+
+  // Clears the lookup cache and hint for one form so the same IFSC can be
+  // looked up again after the form is cancelled, saved or reopened.
+  const resetIfscLookup = (target) => {
+    ifscRequests.current[target] = '';
+    setIfscStatus(old => ({
+      ...old,
+      [target]: { loading: false, message: '' }
+    }));
+  };
+
+  // Fills the bank name and branch from the IFSC code. Runs once per code and
+  // silently keeps manual values when the lookup fails.
+  const runIfscLookup = async (target, rawCode, applyBankDetails) => {
+    const code = String(rawCode || '').trim().toUpperCase();
+    const update = patch => setIfscStatus(old => ({
+      ...old,
+      [target]: { ...old[target], ...patch }
+    }));
+
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(code)) {
+      ifscRequests.current[target] = '';
+      update({ loading: false, message: '' });
+      return;
+    }
+
+    if (ifscRequests.current[target] === code) return;
+
+    ifscRequests.current[target] = code;
+    update({ loading: true, message: 'Looking up bank and branch…' });
+
+    try {
+      const data = await lookupIfsc(authToken, code);
+
+      if (ifscRequests.current[target] !== code) return;
+
+      const bankName = data.bank || '';
+      const branchName = data.branch || '';
+
+      if (target === 'employee') {
+        setEmployeeForm(old => ({
+          ...old,
+          bank_name: bankName || old.bank_name,
+          bank_branch: branchName || old.bank_branch
+        }));
+      } else if (typeof applyBankDetails === 'function') {
+        // The payroll form lives inside the Payroll closure, so it passes its
+        // own setter instead of relying on an out-of-scope reference.
+        applyBankDetails(bankName, branchName);
+      }
+
+      update({
+        loading: false,
+        message: [bankName, branchName].filter(Boolean).join(' · ')
+          || 'Bank details filled from IFSC.'
+      });
+    } catch (error) {
+      if (ifscRequests.current[target] !== code) return;
+
+      ifscRequests.current[target] = '';
+      update({
+        loading: false,
+        message: error.message || 'IFSC lookup failed. Fill bank details manually.'
+      });
+    }
   };
 
   
@@ -991,7 +865,18 @@ const [employeeForm, setEmployeeForm] = useState({
   department_id: '',
   employment_type: 'full_time',
   employment_status: 'active',
-  joining_date: ''
+  joining_date: '',
+  gender: '',
+  pan_number: '',
+  uan_number: '',
+  esic_number: '',
+  work_location: '',
+  leaving_date: '',
+  bank_account_holder_name: '',
+  bank_name: '',
+  bank_account_number: '',
+  bank_ifsc_code: '',
+  bank_branch: ''
 });
 
 // Influencer management state
@@ -1268,6 +1153,12 @@ useEffect(() => {
     setResumeError('');
     return;
   }
+
+  // Clear any popup-blocked preview when the selected candidate changes.
+  setResumePreviewUrl((previousUrl) => {
+    if (previousUrl) URL.revokeObjectURL(previousUrl);
+    return '';
+  });
 
   let cancelled = false;
 
@@ -1568,7 +1459,11 @@ const filteredRetainers = retainerRecords.filter(r=>`${r.client_name||""} ${r.re
      toast(error.message || 'Unable to update task stage.');
    }
  };
- const Sidebar = () => <aside className={`sidebar ${mobileOpen?'open':''}`}><div className="brand"><img src={logo} alt="Brandorra Digital banner"/><button className="close-mobile" onClick={()=>setMobileOpen(false)}><X size={18}/></button></div><nav>{nav.map(([label,Icon])=><button key={label} className={`nav-item ${active===label?'active':''}`} onClick={()=>{setActive(label);setMobileOpen(false);setQuery('')}}><Icon size={17}/><span>{label}</span></button>)}</nav><div className="user-card"><div className="avatar">{(authUser?.fullName || "User").split(" ").map(part=>part[0]).join("").slice(0,2).toUpperCase()}</div><div><b>{authUser?.fullName}</b><small style={{ display: "inline-block", marginTop: "3px", padding: "2px 8px", borderRadius: "6px", background: "rgba(255,255,255,0.12)", color: "#e5e7eb", fontWeight: 700, textTransform: "capitalize", letterSpacing: "0.2px" }}>{(authUser?.roles || []).map(role => String(role).charAt(0).toUpperCase() + String(role).slice(1).toLowerCase()).join(" | ") || "User"}</small></div><button className="text-btn" onClick={handleLogout}>Logout</button></div></aside>;
+ const isOwnerUser = (authUser?.roles || []).some(role => String(role).toLowerCase() === 'owner');
+ const visibleNav = isOwnerUser
+   ? [...nav.slice(0, nav.length - 1), ['Owner Console', ShieldCheck], nav[nav.length - 1]]
+   : nav;
+ const Sidebar = () => <aside className={`sidebar ${mobileOpen?'open':''}`}><div className="brand"><img src={logo} alt="Brandorra Digital banner"/><button className="close-mobile" onClick={()=>setMobileOpen(false)}><X size={18}/></button></div><nav>{visibleNav.map(([label,Icon])=><button key={label} className={`nav-item ${active===label?'active':''}`} onClick={()=>{setActive(label);setMobileOpen(false);setQuery('')}}><Icon size={17}/><span>{label}</span></button>)}</nav><div className="user-card"><div className="avatar">{(authUser?.fullName || "User").split(" ").map(part=>part[0]).join("").slice(0,2).toUpperCase()}</div><div><b>{authUser?.fullName}</b><small style={{ display: "inline-block", marginTop: "3px", padding: "2px 8px", borderRadius: "6px", background: "rgba(255,255,255,0.12)", color: "#e5e7eb", fontWeight: 700, textTransform: "capitalize", letterSpacing: "0.2px" }}>{(authUser?.roles || []).map(role => String(role).charAt(0).toUpperCase() + String(role).slice(1).toLowerCase()).join(" | ") || "User"}</small></div><button className="text-btn" onClick={handleLogout}>Logout</button></div></aside>;
   const makeGlobalSearchResults = (records, module, titleFields) =>
     (records || []).map(record => {
       const title = titleFields.map(field => record?.[field]).find(value => value != null && String(value).trim());
@@ -1604,7 +1499,66 @@ const filteredRetainers = retainerRecords.filter(r=>`${r.client_name||""} ${r.re
       </div>}
     </div>
     <div className="top-actions">
-      <button className="icon-btn" onClick={() => toast("You are all caught up.")} aria-label="Notifications"><Bell size={18}/><i/></button>
+      <div className="notif-wrap">
+        <button
+          className="icon-btn notif-btn"
+          type="button"
+          onClick={() => setNotificationsOpen(open => !open)}
+          aria-label="Notifications"
+          aria-expanded={notificationsOpen}
+        >
+          <Bell size={18}/>
+          {notificationUnread > 0 && <i/>}
+        </button>
+        {notificationsOpen && (
+          <>
+            <button
+              type="button"
+              className="notif-backdrop"
+              aria-label="Close notifications"
+              onClick={() => setNotificationsOpen(false)}
+            />
+            <div className="notif-panel" role="dialog" aria-label="Notifications">
+              <div className="notif-head">
+                <div>
+                  <b>Notifications</b>
+                  <small>{notificationUnread > 0 ? `${notificationUnread} unread` : 'All caught up'}</small>
+                </div>
+                {notificationUnread > 0 && (
+                  <button type="button" className="notif-mark-all" onClick={markAllRead}>
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              <div className="notif-list">
+                {notificationsLoading && notifications.length === 0 ? (
+                  <div className="notif-empty">Loading notifications…</div>
+                ) : notifications.length ? (
+                  notifications.map(item => (
+                    <button
+                      key={item.notification_id}
+                      type="button"
+                      className={`notif-item ${item.is_read ? '' : 'unread'}`}
+                      onClick={() => openNotification(item)}
+                    >
+                      <span className={`notif-icon ${String(item.category || 'general').toLowerCase()}`}>
+                        {notificationIcon(item.category)}
+                      </span>
+                      <span className="notif-copy">
+                        <b>{item.title}</b>
+                        {item.body && <small>{item.body}</small>}
+                        <em>{formatNotificationTime(item.created_at)}</em>
+                      </span>
+                    </button>
+                  ))
+                ) : (
+                  <div className="notif-empty">You are all caught up.</div>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
       <div className="date-pill"><CalendarDays size={15}/> <span>{new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}</span></div>
       <div className="avatar" role="button" tabIndex={0} aria-label="Open account settings" onClick={() => setActive("Settings")} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") setActive("Settings"); }}>{(authUser?.fullName || "User").split(" ").map(part => part[0]).join("").slice(0,2).toUpperCase()}</div>
     </div>
@@ -1653,7 +1607,7 @@ const dashboardBudgetTotals = Object.entries(
 
 const dashboardAmountLabel = totals =>
   totals.length
-    ? totals.map(([currency, amount]) => dashboardCurrency(amount, currency)).join(' ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· ')
+    ? totals.map(([currency, amount]) => dashboardCurrency(amount, currency)).join(' · ')
     : 'No records';
 
 const dashboardServiceGroups = Object.entries(
@@ -1836,12 +1790,12 @@ const Retainers = () => (
         >
           {filteredRetainers.map(r => (
             <tr key={r.retainer_id}>
-              <td><b>{r.client_name || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</b></td>
-              <td>{r.fee_amount ?? 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
+              <td><b>{r.client_name || '—'}</b></td>
+              <td>{r.fee_amount ?? '—'}</td>
               <td>{r.currency || 'INR'}</td>
-              <td>{r.billing_frequency || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
-              <td>{r.start_date || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
-              <td>{r.end_date || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
+              <td>{r.billing_frequency || '—'}</td>
+              <td>{r.start_date || '—'}</td>
+              <td>{r.end_date || '—'}</td>
               <td><Status>{r.status}</Status></td>
               <td>
                 <div className="table-actions">
@@ -1949,10 +1903,10 @@ const Clients = () => (
                       <b>{c.client_name}</b>
                     </div>
                   </td>
-                  <td>{c.company_name || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
-                  <td>{c.contact_person || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
-                  <td>{c.industry || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
-                  <td>{c.email || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¯ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¿ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â½'}</td>
+                  <td>{c.company_name || '—'}</td>
+                  <td>{c.contact_person || '—'}</td>
+                  <td>{c.industry || '—'}</td>
+                  <td>{c.email || '—'}</td>
                   <td><Status>{c.status}</Status></td>
                   <td>
                     <div className="table-actions">
@@ -2015,14 +1969,14 @@ const Clients = () => (
         <thead><tr><th>Campaign</th><th>Project</th><th>Client</th><th>Budget</th><th>Status</th><th>Dates</th><th>Actions</th></tr></thead>
         <tbody>{campaignRecords.map(c=><tr key={c.campaign_id}>
           <td><b>{c.campaign_name}</b><div className="muted small">{c.campaign_type||'General campaign'}</div></td>
-          <td>{c.project_name||'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â'}</td>
-          <td>{c.client_name||'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â'}</td>
-          <td>{c.budget_amount != null ? `${c.currency || 'INR'} ${Number(c.budget_amount).toLocaleString('en-IN')}` : 'ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â'}</td>
+          <td>{c.project_name||'—'}</td>
+          <td>{c.client_name||'—'}</td>
+          <td>{c.budget_amount != null ? `${c.currency || 'INR'} ${Number(c.budget_amount).toLocaleString('en-IN')}` : '—'}</td>
           <td><Status>{c.status}</Status></td>
           <td>
-  {c.start_date ? String(c.start_date).slice(0, 10) : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}
-  {' ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ '}
-  {c.end_date ? String(c.end_date).slice(0, 10) : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}
+  {c.start_date ? String(c.start_date).slice(0, 10) : '—'}
+  {' – '}
+  {c.end_date ? String(c.end_date).slice(0, 10) : '—'}
 </td>
           <td><div className="table-actions"><button className="text-btn" onClick={()=>openEditCampaign(c)}><Pencil size={14}/> Edit</button><button className="text-btn" onClick={()=>removeCampaign(c)}><Trash2 size={14}/> Delete</button></div></td>
         </tr>)}</tbody>
@@ -2142,7 +2096,10 @@ const Clients = () => (
       title="Employee Management"
       desc="Employee directory, workload and secure document vault."
       action="Add employee"
-      onAction={() => setModal('Add employee')}
+      onAction={() => {
+        resetIfscLookup('employee');
+        setModal('Add employee');
+      }}
     />
 
     
@@ -2217,13 +2174,13 @@ const Clients = () => (
         </small>
       </td>
 
-      <td>{employee.job_title || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â'}</td>
-      <td>{employee.work_email || 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â'}</td>
+      <td>{employee.job_title || '—'}</td>
+      <td>{employee.work_email || '—'}</td>
 
       <td>
         {employee.joining_date
           ? String(employee.joining_date).slice(0, 10)
-          : 'ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â'}
+          : '—'}
       </td>
 
       <td>
@@ -2237,6 +2194,7 @@ const Clients = () => (
           <button
             className="text-btn"
             onClick={() => {
+  resetIfscLookup('employee');
   setEditingEmployeeId(employee.employee_id);
 
   setEmployeeForm({
@@ -2251,7 +2209,20 @@ const Clients = () => (
     employment_status: employee.employment_status || 'active',
     joining_date: employee.joining_date
       ? String(employee.joining_date).slice(0, 10)
-      : ''
+      : '',
+    gender: employee.gender || '',
+    pan_number: employee.pan_number || '',
+    uan_number: employee.uan_number || '',
+    esic_number: employee.esic_number || '',
+    work_location: employee.work_location || '',
+    leaving_date: employee.leaving_date
+      ? String(employee.leaving_date).slice(0, 10)
+      : '',
+    bank_account_holder_name: employee.bank_account_holder_name || '',
+    bank_name: employee.bank_name || '',
+    bank_account_number: employee.bank_account_number || '',
+    bank_ifsc_code: employee.bank_ifsc_code || '',
+    bank_branch: employee.bank_branch || ''
   });
 
   setModal('Edit employee');
@@ -2371,6 +2342,9 @@ const Clients = () => (
   const canView = permissions.includes('payroll.view');
   const canManage = permissions.includes('payroll.manage');
   const canViewOwnPayslips = permissions.includes('payroll.own_payslip');
+  const isPrimaryOwner =
+    Boolean(authUser?.is_primary_owner) ||
+    String(authUser?.email || '').trim().toLowerCase() === 'digitalbrandorra@gmail.com';
 
   const [payrollRecords, setPayrollRecords] = useState([]);
   const [myPayslips, setMyPayslips] = useState([]);
@@ -2386,8 +2360,22 @@ const [payrollForm, setPayrollForm] = useState({
   gross_pay: '',
   bonus: '0',
   deductions: '0',
+  bank_account_holder_name: '',
+  bank_name: '',
+  bank_account_number: '',
+  bank_ifsc_code: '',
+  bank_branch: '',
+  pf_enabled: false,
+  pf_amount: '0',
+  tax_enabled: false,
+  tax_amount: '0',
+  single_deduction_enabled: false,
+  single_deduction_amount: '0',
   currency: 'INR'
 });
+const [downloadingPayslipId, setDownloadingPayslipId] = useState(null);
+const [downloadingPayrollPdfId, setDownloadingPayrollPdfId] = useState(null);
+const [payrollStructure, setPayrollStructure] = useState(null);
   const [salaryStructures, setSalaryStructures] = useState([]);
   const [salarySearch, setSalarySearch] = useState('');
   const [salaryStatusFilter, setSalaryStatusFilter] = useState('all');
@@ -2495,23 +2483,382 @@ const [payrollForm, setPayrollForm] = useState({
       period_start: '',
       period_end: '',
       gross_pay: '',
+      days_worked: '',
       bonus: '0',
       deductions: '0',
+      bank_account_holder_name: '',
+      bank_name: '',
+      bank_account_number: '',
+      bank_ifsc_code: '',
+      bank_branch: '',
+      pf_enabled: false,
+      pf_amount: '0',
+      tax_enabled: false,
+      tax_amount: '0',
+      single_deduction_enabled: false,
+      single_deduction_amount: '0',
       currency: 'INR'
     });
     setEditingPayrollId(null);
     setShowPayrollForm(false);
+    setPayrollStructure(null);
+    resetIfscLookup('payroll');
+  };
+
+  const handlePayrollWorkflowDecision = async (record, decision) => {
+    if (!authToken || !record?.payroll_id) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/payroll/${record.payroll_id}/review`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ decision }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Unable to ${decision} payroll record.`);
+      toast(`Payroll record marked ${decision}.`);
+      await loadPayroll();
+    } catch (error) {
+      toast(error.message || 'Unable to update payroll approval.');
+    }
+  };
+
+  const handlePayrollMarkPaid = async (record) => {
+    if (!authToken || !record?.payroll_id) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/payroll/${record.payroll_id}/payment`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ payment_method: 'bank_transfer' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Unable to mark payroll as paid.');
+      toast('Payroll record marked as paid.');
+      await loadPayroll();
+    } catch (error) {
+      toast(error.message || 'Unable to mark payroll as paid.');
+    }
+  };
+
+  const handlePayrollDelete = async (record) => {
+    if (!authToken || !record?.payroll_id) return;
+    if (!window.confirm(`Delete payroll record #${record.payroll_id} for ${record.full_name || 'employee'}?`)) {
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/payroll/${record.payroll_id}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Unable to delete payroll record.');
+      toast('Payroll record deleted.');
+      await loadPayroll();
+    } catch (error) {
+      toast(error.message || 'Unable to delete payroll record.');
+    }
+  };
+
+  const handlePayrollPdfDownload = async (record) => {
+    if (!authToken || !record?.payroll_id) return;
+
+    const payrollId = record.payroll_id;
+    setDownloadingPayrollPdfId(payrollId);
+
+    try {
+      const blob = await downloadPayrollPayslip(authToken, payrollId);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      const period = String(record.period_end || '').slice(0, 10);
+      link.href = url;
+      link.download = payslipDownloadName(record.full_name || record.employee_name, period);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('Payroll PDF download started.');
+    } catch (error) {
+      toast(error.message || 'Unable to download payroll PDF.');
+    } finally {
+      setDownloadingPayrollPdfId(null);
+    }
+  };
+
+  const handleOwnPayslipDownload = async (payslip) => {
+    const pid = payslip?.payslip_version_id;
+    if (!authToken || !pid) return;
+    setDownloadingPayslipId(pid);
+    try {
+      const blob = await downloadPayslip(authToken, pid);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = payslipDownloadName(
+        payslip.full_name || authUser?.fullName,
+        payslip.period_end
+      );
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast('Payslip PDF download started.');
+    } catch (error) {
+      toast(error.message || 'Unable to download payslip PDF.');
+    } finally {
+      setDownloadingPayslipId(null);
+    }
+  };
+
+  // Build a payroll amount summary from the employee's active salary structure.
+  const parseStructureItems = (value) => {
+    if (typeof value === 'string') {
+      try {
+        value = JSON.parse(value);
+      } catch {
+        value = [];
+      }
+    }
+    return Array.isArray(value) ? value : [];
+  };
+
+  const buildStructureSummary = (structure) => {
+    if (!structure) return null;
+
+    const earnings = parseStructureItems(structure.other_earnings)
+      .filter(item => (item.type || 'fixed') === 'fixed')
+      .map(item => ({
+        name: String(item.name || 'Allowance'),
+        amount: Number(item.amount || 0)
+      }))
+      .filter(item => item.amount > 0);
+
+    const deductions = parseStructureItems(structure.recurring_deductions)
+      .filter(item => (item.type || 'fixed') === 'fixed')
+      .map(item => ({
+        name: String(item.name || 'Deduction'),
+        amount: Number(item.amount || 0)
+      }))
+      .filter(item => item.amount > 0);
+
+    const basic = Number(structure.basic_salary || 0);
+    const hra = Number(structure.hra || 0);
+    const gross = basic + hra + earnings.reduce((sum, item) => sum + item.amount, 0);
+    const deductionTotal = deductions.reduce((sum, item) => sum + item.amount, 0);
+
+    return {
+      id: structure.salary_structure_id,
+      basic,
+      hra,
+      earnings,
+      deductions,
+      gross,
+      deductionTotal,
+      currency: structure.currency || 'INR',
+      effective_from: structure.effective_from,
+      effective_to: structure.effective_to
+    };
+  };
+
+  const findSalaryStructureFor = (employeeId, referenceDate) => {
+    if (!employeeId) return null;
+    const date = String(referenceDate || '').slice(0, 10);
+
+    const candidates = salaryStructures.filter(structure => {
+      if (String(structure.employee_id) !== String(employeeId)) return false;
+      if (structure.is_active === false) return false;
+      if (!date) return true;
+
+      const from = String(structure.effective_from || '').slice(0, 10);
+      const to = String(structure.effective_to || '').slice(0, 10);
+      if (from && from > date) return false;
+      if (to && to < date) return false;
+      return true;
+    });
+
+    candidates.sort((a, b) =>
+      String(b.effective_from || '').localeCompare(String(a.effective_from || ''))
+    );
+    return candidates[0] || null;
+  };
+
+  // Salary is paid for the days worked in the period, so the structure totals
+  // are prorated before they reach the payroll record.
+  const payrollPeriodDayCount = (start, end) => {
+    if (!start || !end) return 0;
+    const startDate = new Date(`${String(start).slice(0, 10)}T00:00:00`);
+    const endDate = new Date(`${String(end).slice(0, 10)}T00:00:00`);
+    const days = Math.floor((endDate - startDate) / 86400000) + 1;
+    return Number.isFinite(days) && days >= 1 ? days : 0;
+  };
+
+  const payrollPaidDayCount = (form, periodDays = payrollPeriodDayCount(form.period_start, form.period_end)) => {
+    const entered = Number(form.days_worked);
+    if (form.days_worked === '' || !Number.isFinite(entered) || entered < 0) return periodDays;
+    return periodDays ? Math.min(entered, periodDays) : entered;
+  };
+
+  const proratedStructureGross = (summary, form) => {
+    if (!summary) return '';
+    const periodDays = payrollPeriodDayCount(form.period_start, form.period_end);
+    const paidDays = payrollPaidDayCount(form, periodDays);
+    const factor = periodDays > 0 ? Math.min(paidDays, periodDays) / periodDays : 1;
+    return Math.round(Number(summary.gross || 0) * factor * 100) / 100;
+  };
+
+  // Pre-fill bank details from the employee's most recent payroll when creating
+  // a new record. Gross pay and deductions come from the salary structure.
+  const handlePayrollEmployeeChange = (employeeId) => {
+    const summary = !editingPayrollId && employeeId
+      ? buildStructureSummary(
+          findSalaryStructureFor(employeeId, payrollForm.period_end || payrollForm.period_start)
+        )
+      : null;
+
+    setPayrollStructure(summary);
+
+    setPayrollForm(old => {
+      const next = { ...old, employee_id: employeeId };
+
+      if (!editingPayrollId && employeeId) {
+        const employee = employeeRecords.find(
+          item => String(item.employee_id) === String(employeeId)
+        );
+
+        const previous = payrollRecords
+          .filter(record => String(record.employee_id) === String(employeeId))
+          .sort((a, b) => String(b.period_end || '').localeCompare(String(a.period_end || '')))[0];
+
+        // Employee bank master wins, then the last payroll snapshot, then the
+        // employee name for the account holder.
+        const firstFilled = (...values) =>
+          values.find(value => value && String(value).trim()) || '';
+
+        next.bank_account_holder_name = firstFilled(
+          employee?.bank_account_holder_name,
+          previous?.bank_account_holder_name,
+          employee?.full_name
+        );
+        next.bank_name = firstFilled(employee?.bank_name, previous?.bank_name);
+        next.bank_account_number = firstFilled(
+          employee?.bank_account_number,
+          previous?.bank_account_number
+        );
+        next.bank_ifsc_code = firstFilled(
+          employee?.bank_ifsc_code,
+          previous?.bank_ifsc_code
+        );
+        next.bank_branch = firstFilled(
+          employee?.bank_branch,
+          previous?.bank_branch
+        );
+
+        if (summary) {
+          next.gross_pay = String(proratedStructureGross(summary, next));
+          next.currency = summary.currency;
+        } else {
+          next.gross_pay = '';
+        }
+      }
+
+      return next;
+    });
+  };
+
+  const handlePayrollPeriodChange = (field, value) => {
+    const nextStart = field === 'period_start' ? value : payrollForm.period_start;
+    const nextEnd = field === 'period_end' ? value : payrollForm.period_end;
+
+    const summary = !editingPayrollId && payrollForm.employee_id
+      ? buildStructureSummary(
+          findSalaryStructureFor(payrollForm.employee_id, nextEnd || nextStart)
+        )
+      : null;
+
+    if (!editingPayrollId) setPayrollStructure(summary);
+
+    setPayrollForm(old => {
+      const next = { ...old, [field]: value };
+
+      if (nextStart && nextEnd) {
+        const days = payrollPeriodDayCount(nextStart, nextEnd);
+        if (days) {
+          next.days_worked = String(Math.min(days, 31));
+        }
+      }
+
+      if (!editingPayrollId && payrollForm.employee_id) {
+        if (summary) {
+          next.gross_pay = String(proratedStructureGross(summary, next));
+          next.currency = summary.currency;
+        } else {
+          next.gross_pay = '';
+        }
+      }
+
+      return next;
+    });
+  };
+
+  const handlePayrollDaysChange = (value) => {
+    setPayrollForm(old => {
+      const next = { ...old, days_worked: value };
+
+      if (!editingPayrollId && payrollStructure) {
+        next.gross_pay = String(proratedStructureGross(payrollStructure, next));
+      }
+
+      return next;
+    });
+  };
+
+  const applyStructureToPayroll = () => {
+    if (!payrollStructure) return;
+    setPayrollForm(old => ({
+      ...old,
+      gross_pay: String(proratedStructureGross(payrollStructure, old)),
+      currency: payrollStructure.currency || old.currency
+    }));
   };
 
   const handlePayrollEdit = (record) => {
+    resetIfscLookup('payroll');
     setEditingPayrollId(record.payroll_id);
+    setPayrollStructure(null);
+    const existingDeductions = Number(record.deductions ?? 0);
+
+    const employeeMaster = employeeRecords.find(
+      employee => String(employee.employee_id) === String(record.employee_id)
+    );
+    const firstFilled = (...values) =>
+      values.find(value => value && String(value).trim()) || '';
+
     setPayrollForm({
       employee_id: String(record.employee_id || ''),
       period_start: String(record.period_start || '').slice(0, 10),
       period_end: String(record.period_end || '').slice(0, 10),
       gross_pay: String(record.gross_pay ?? ''),
+      days_worked: record.days_worked === null || record.days_worked === undefined
+        ? '' : String(record.days_worked),
       bonus: String(record.bonus ?? 0),
-      deductions: String(record.deductions ?? 0),
+      deductions: String(existingDeductions),
+      bank_account_holder_name: firstFilled(record.bank_account_holder_name, employeeMaster?.bank_account_holder_name),
+      bank_name: firstFilled(record.bank_name, employeeMaster?.bank_name),
+      bank_account_number: firstFilled(record.bank_account_number, employeeMaster?.bank_account_number),
+      bank_ifsc_code: firstFilled(record.bank_ifsc_code, employeeMaster?.bank_ifsc_code),
+      bank_branch: firstFilled(record.bank_branch, employeeMaster?.bank_branch),
+      pf_enabled: false,
+      pf_amount: '0',
+      tax_enabled: false,
+      tax_amount: '0',
+      single_deduction_enabled: existingDeductions > 0,
+      single_deduction_amount: existingDeductions > 0 ? String(existingDeductions) : '0',
       currency: record.currency || 'INR'
     });
     setShowPayrollForm(true);
@@ -2533,7 +2880,18 @@ const [payrollForm, setPayrollForm] = useState({
 
     const grossPay = Number(payrollForm.gross_pay);
     const bonus = Number(payrollForm.bonus || 0);
-    const deductions = Number(payrollForm.deductions || 0);
+    const pfDeduction = payrollForm.pf_enabled ? Number(payrollForm.pf_amount || 0) : 0;
+    const taxDeduction = payrollForm.tax_enabled ? Number(payrollForm.tax_amount || 0) : 0;
+    const singleDeduction = payrollForm.single_deduction_enabled ? Number(payrollForm.single_deduction_amount || 0) : 0;
+    const payPeriodDays = payrollPeriodDayCount(payrollForm.period_start, payrollForm.period_end);
+    const payableDays = payrollPaidDayCount(payrollForm, payPeriodDays);
+    const prorationFactor = payPeriodDays > 0
+      ? Math.min(payableDays, payPeriodDays) / payPeriodDays
+      : 1;
+    const structureDeduction = Math.round(
+      Number(payrollStructure?.deductionTotal || 0) * prorationFactor * 100
+    ) / 100;
+    const deductions = structureDeduction + pfDeduction + taxDeduction + singleDeduction;
 
     if (![grossPay, bonus, deductions].every(Number.isFinite) ||
         grossPay < 0 || bonus < 0 || deductions < 0) {
@@ -2546,13 +2904,48 @@ const [payrollForm, setPayrollForm] = useState({
       return;
     }
 
+    const daysWorked = String(payrollForm.days_worked || '').trim();
+    if (daysWorked !== '' && (!Number.isFinite(Number(daysWorked)) ||
+        Number(daysWorked) < 0 || Number(daysWorked) > 31)) {
+      toast('Days worked must be between 0 and 31.');
+      return;
+    }
+
+    const bankAccountHolder = String(payrollForm.bank_account_holder_name || '').trim();
+    const bankName = String(payrollForm.bank_name || '').trim();
+    const bankAccountNumber = String(payrollForm.bank_account_number || '').trim();
+    const bankIfscCode = String(payrollForm.bank_ifsc_code || '').trim().toUpperCase();
+    const bankBranch = String(payrollForm.bank_branch || '').trim();
+
+    if (!bankAccountHolder || !bankName || !bankAccountNumber || !bankIfscCode) {
+      toast('Enter the account holder name, bank name, account number and IFSC code.');
+      return;
+    }
+
+    if (!/^\d{6,34}$/.test(bankAccountNumber)) {
+      toast('Bank account number must contain 6 to 34 digits.');
+      return;
+    }
+
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(bankIfscCode)) {
+      toast('Enter a valid IFSC code (for example HDFC0001234).');
+      return;
+    }
+
     const payload = {
       employee_id: Number(payrollForm.employee_id),
       period_start: payrollForm.period_start,
       period_end: payrollForm.period_end,
       gross_pay: grossPay,
+      days_worked: String(payrollForm.days_worked).trim() === ''
+        ? null : Number(payrollForm.days_worked),
       bonus,
       deductions,
+      bank_account_holder_name: bankAccountHolder,
+      bank_name: bankName,
+      bank_account_number: bankAccountNumber,
+      bank_ifsc_code: bankIfscCode,
+      bank_branch: bankBranch || null,
       currency: payrollForm.currency
     };
 
@@ -2651,6 +3044,20 @@ const [payrollForm, setPayrollForm] = useState({
     setSalaryFormOpen(true);
   };
 
+  const handleSalaryDelete = async (record) => {
+    if (!authToken || !record?.salary_structure_id) return;
+    if (!window.confirm(`Delete the salary structure for ${record.full_name || 'this employee'}?`)) {
+      return;
+    }
+    try {
+      await deleteSalaryStructure(authToken, record.salary_structure_id);
+      toast('Salary structure deleted.');
+      await loadPayroll();
+    } catch (error) {
+      toast(error.message || 'Unable to delete salary structure.');
+    }
+  };
+
   const handleSalarySave = async (event) => {
     event.preventDefault();
 
@@ -2745,8 +3152,18 @@ const [payrollForm, setPayrollForm] = useState({
   };
 
   const formatDate = (value) => {
-    if (!value) return 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â';
-    return String(value).slice(0, 10);
+    if (!value) return '—';
+
+    const raw = String(value);
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return raw.slice(0, 10);
+
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
   };
 
   const paidRecords = payrollRecords.filter(
@@ -2760,6 +3177,17 @@ const [payrollForm, setPayrollForm] = useState({
   const totalPayroll = payrollRecords.reduce(
     (sum, record) => sum + Number(record.net_pay || 0),
     0
+  );
+
+  // Values shown in the payroll form follow the days worked in the period.
+  const payrollFormPeriodDays = payrollPeriodDayCount(payrollForm.period_start, payrollForm.period_end);
+  const payrollFormPaidDays = payrollPaidDayCount(payrollForm, payrollFormPeriodDays);
+  const payrollFormProration = payrollFormPeriodDays > 0
+    ? Math.min(payrollFormPaidDays, payrollFormPeriodDays) / payrollFormPeriodDays
+    : 1;
+  const proratedStructureValue = (amount) => formatMoney(
+    Math.round(Number(amount || 0) * payrollFormProration * 100) / 100,
+    payrollStructure?.currency || payrollForm.currency
   );
 
   if (!canView && !canViewOwnPayslips) {
@@ -2780,7 +3208,7 @@ const [payrollForm, setPayrollForm] = useState({
     <>
       <SectionTitle
         title="Payroll & Compensation"
-        desc="Live payroll records, compensation and payment status."
+        desc="Salary structures, payroll runs and payslips in one workspace."
         action="Refresh"
         onAction={loadPayroll}
       />
@@ -2793,7 +3221,7 @@ const [payrollForm, setPayrollForm] = useState({
 
       {canView && (
         <>
-          <div className="kpi-grid three">
+          <div className="payroll-kpis">
             <KPI
               icon={Users}
               label="Payroll Records"
@@ -2824,25 +3252,41 @@ const [payrollForm, setPayrollForm] = useState({
             />
           </div>
 
-          <div className="panel">
-            <div className="panel-head">
-              <div>
-                <h3>Payroll Records</h3>
-                <p>Actual records retrieved from the payroll API.</p>
+          <section className="panel payroll-panel">
+            <header className="payroll-panel-head">
+              <div className="payroll-panel-title">
+                <span className="payroll-panel-icon blue"><Users size={18} /></span>
+                <div>
+                  <h3>Payroll Records</h3>
+                  <p>Every payroll run with its approval and payment state.</p>
+                </div>
               </div>
-              {payrollLoading && <span className="muted">Loading...</span>}
-            </div>
+              <div className="payroll-panel-meta">
+                <span className="payroll-pill">
+                  {payrollRecords.length} record{payrollRecords.length === 1 ? '' : 's'}
+                </span>
+                {payrollLoading && <span className="muted small">Loading…</span>}
+              </div>
+            </header>
 
             {payrollLoading && payrollRecords.length === 0 ? (
-              <p>Loading payroll records...</p>
+              <div className="payroll-empty">
+                <span className="payroll-empty-icon"><Wallet size={22} /></span>
+                <b>Loading payroll records…</b>
+                <span>Fetching the latest data from the payroll API.</span>
+              </div>
             ) : payrollRecords.length === 0 ? (
-              <p>No payroll records are currently available.</p>
+              <div className="payroll-empty">
+                <span className="payroll-empty-icon"><Wallet size={22} /></span>
+                <b>No payroll records yet</b>
+                <span>Use Payroll Management below to create the first payroll run.</span>
+              </div>
             ) : (
               <Table
                 headers={[
                   'Employee',
-                  'Employee Code',
                   'Period',
+                  'Days',
                   'Gross Pay',
                   'Bonus',
                   'Deductions',
@@ -2854,117 +3298,364 @@ const [payrollForm, setPayrollForm] = useState({
               >
                 {payrollRecords.map(record => (
                   <tr key={record.payroll_id}>
-                    <td>{record.full_name || 'Unknown employee'}</td>
-                    <td>{record.employee_code || 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
                     <td>
-                      {formatDate(record.period_start)}
-                      {' ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ '}
-                      {formatDate(record.period_end)}
+                      <div className="payroll-person">
+                        <b>{record.full_name || 'Unknown employee'}</b>
+                        <small>{record.employee_code || `EMP-${record.employee_id}`}</small>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="payroll-period">
+                        <b>{formatDate(record.period_start)}</b>
+                        <small>to {formatDate(record.period_end)}</small>
+                      </div>
+                    </td>
+                    <td>
+                      {record.days_worked === null || record.days_worked === undefined
+                        ? '—'
+                        : Number(record.days_worked)}
                     </td>
                     <td>{formatMoney(record.gross_pay, record.currency)}</td>
                     <td>{formatMoney(record.bonus, record.currency)}</td>
                     <td>{formatMoney(record.deductions, record.currency)}</td>
-                    <td><strong>{formatMoney(record.net_pay, record.currency)}</strong></td>
-                    <td>{record.approval_status || 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
-<td><Status>{record.payment_status || 'Unknown'}</Status></td>
-<td>
-  {canManage &&
-    ['draft', 'rejected'].includes(record.approval_status) &&
-    record.payment_status !== 'paid' && (
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        <button
-          className="btn btn-outline"
-          type="button"
-          onClick={() => handlePayrollEdit(record)}
-        >
-          Edit
-        </button>
-        <button
-          className="btn btn-primary"
-          type="button"
-          onClick={() => handlePayrollSubmit(record)}
-        >
-          Submit
-        </button>
-      </div>
-    )}
-</td>
+                    <td className="payroll-net">{formatMoney(record.net_pay, record.currency)}</td>
+                    <td><Status>{record.approval_status || 'draft'}</Status></td>
+                    <td><Status>{record.payment_status || 'unknown'}</Status></td>
+                    <td>
+                      <div className="payroll-actions">
+                        <button
+                          className="btn btn-outline btn-sm"
+                          type="button"
+                          disabled={downloadingPayrollPdfId === record.payroll_id}
+                          onClick={() => handlePayrollPdfDownload(record)}
+                        >
+                          <Download size={13} />{' '}
+                          {downloadingPayrollPdfId === record.payroll_id ? 'Downloading...' : 'PDF'}
+                        </button>
+                        {canManage && (
+                          <>
+                            {['draft', 'rejected'].includes(record.approval_status) &&
+                              record.payment_status !== 'paid' && (
+                                <>
+                                  <button
+                                    className="btn btn-outline btn-sm"
+                                    type="button"
+                                    onClick={() => handlePayrollEdit(record)}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    className="btn btn-primary btn-sm"
+                                    type="button"
+                                    onClick={() => handlePayrollSubmit(record)}
+                                  >
+                                    Submit
+                                  </button>
+                                </>
+                              )}
+                            {isPrimaryOwner && record.approval_status !== 'approved' && (
+                              <button
+                                className="btn btn-outline btn-sm"
+                                type="button"
+                                onClick={() => handlePayrollWorkflowDecision(record, 'approved')}
+                              >
+                                Approve
+                              </button>
+                            )}
+                            {isPrimaryOwner &&
+                              record.approval_status !== 'rejected' &&
+                              record.payment_status !== 'paid' && (
+                                <button
+                                  className="btn btn-outline btn-sm"
+                                  type="button"
+                                  onClick={() => handlePayrollWorkflowDecision(record, 'rejected')}
+                                >
+                                  Reject
+                                </button>
+                              )}
+                            {record.approval_status === 'approved' &&
+                              record.payment_status !== 'paid' && (
+                                <button
+                                  className="btn btn-outline btn-sm"
+                                  type="button"
+                                  onClick={() => handlePayrollMarkPaid(record)}
+                                >
+                                  Mark Paid
+                                </button>
+                              )}
+                            <button
+                              className="btn btn-outline btn-sm btn-danger-outline"
+                              type="button"
+                              onClick={() => handlePayrollDelete(record)}
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </Table>
             )}
-          </div>
+          </section>
         </>
       )}
 
       {canViewOwnPayslips && (
-        <div className="panel">
-          <div className="panel-head">
-            <div>
-              <h3>My Payslips</h3>
-              <p>Your personal payslips available through the payroll API.</p>
+        <section className="panel payroll-panel">
+          <header className="payroll-panel-head">
+            <div className="payroll-panel-title">
+              <span className="payroll-panel-icon purple"><FileText size={18} /></span>
+              <div>
+                <h3>My Payslips</h3>
+                <p>Payslips released to your account.</p>
+              </div>
             </div>
-          </div>
+            <span className="payroll-pill">
+              {myPayslips.length} payslip{myPayslips.length === 1 ? '' : 's'}
+            </span>
+          </header>
 
           {myPayslips.length === 0 ? (
-            <p>No paid payslips are currently available for your account.</p>
+            <div className="payroll-empty">
+              <span className="payroll-empty-icon"><FileText size={22} /></span>
+              <b>No payslips available yet</b>
+              <span>Payslips appear here once a payroll run is marked as paid.</span>
+            </div>
           ) : (
-            <Table headers={['Payslip', 'Period', 'Net Pay', 'Payment Status']}>
-              {myPayslips.map((payslip, index) => (
-                <tr key={payslip.payslip_version_id || index}>
-  <td>{payslip.payslip_number || payslip.payslip_version_id || 'Payslip'}</td>
-                  <td>
-                    {formatDate(payslip.period_start)}
-                    {' ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ '}
-                    {formatDate(payslip.period_end)}
-                  </td>
-                  <td>
-                    {formatMoney(payslip.net_pay, payslip.currency)}
-                  </td>
-                  <td><Status>{payslip.payment_status || 'Paid'}</Status></td>
-                </tr>
-              ))}
+            <Table headers={['Payslip', 'Period', 'Net Pay', 'Status', 'Actions']}>
+              {myPayslips.map((payslip, index) => {
+                const pid = payslip.payslip_version_id;
+                return (
+                  <tr key={pid || index}>
+                    <td>
+                      <div className="payroll-person">
+                        <b>{payslip.payslip_number || `Payslip ${index + 1}`}</b>
+                        <small>{formatDate(payslip.period_end)}</small>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="payroll-period">
+                        <b>{formatDate(payslip.period_start)}</b>
+                        <small>to {formatDate(payslip.period_end)}</small>
+                      </div>
+                    </td>
+                    <td className="payroll-net">{formatMoney(payslip.net_pay, payslip.currency)}</td>
+                    <td><Status>{payslip.payment_status || 'paid'}</Status></td>
+                    <td>
+                      <div className="payroll-actions">
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={!pid || downloadingPayslipId === pid}
+                          onClick={() => handleOwnPayslipDownload(payslip)}
+                        >
+                          <Download size={13} />{' '}
+                          {downloadingPayslipId === pid ? 'Downloading...' : 'Download'}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </Table>
           )}
-
-          <p className="muted">
-            PDF payslip downloads are not enabled by the backend yet.
-          </p>
-        </div>
+        </section>
       )}
 
       {canManage && (
-  <div className="panel">
-    <div className="panel-head">
-      <div>
-        <h3>Payroll Management</h3>
-        <p>Create, edit and submit payroll records.</p>
+  <section className="panel payroll-panel">
+    <header className="payroll-panel-head">
+      <div className="payroll-panel-title">
+        <span className="payroll-panel-icon green"><Wallet size={18} /></span>
+        <div>
+          <h3>Payroll Management</h3>
+          <p>Create, review and release payroll runs.</p>
+        </div>
       </div>
       <button
-        className="btn btn-primary"
+        className="btn btn-primary btn-sm"
         type="button"
         onClick={() => {
           resetPayrollForm();
           setShowPayrollForm(true);
         }}
       >
-        + Create Payroll
+        <Plus size={14} /> Create Payroll
       </button>
-    </div>
+    </header>
 
     {showPayrollForm && (
-      <form onSubmit={handlePayrollSave}>
-        <h4>{editingPayrollId ? 'Edit Payroll Record' : 'New Payroll Record'}</h4>
+      <form onSubmit={handlePayrollSave} className="payroll-editor">
+        <div className="payroll-editor-title">
+          <h4>{editingPayrollId ? 'Edit Payroll Record' : 'New Payroll Record'}</h4>
+          <span className="payroll-pill">{editingPayrollId ? 'Editing' : 'Draft'}</span>
+        </div>
 
-        <div className="form-grid">
+        <div className="payroll-form-section">
+          <div className="payroll-form-section-head">
+            <h4>Bank Account Details</h4>
+            <p>Auto-filled from the employee profile. Saved with this payroll run and printed on the payslip for payroll managers.</p>
+          </div>
+
+          <div className="form-grid">
+            <label>
+              Account Holder Name
+              <input
+                type="text"
+                maxLength="150"
+                value={payrollForm.bank_account_holder_name}
+                onChange={e => setPayrollForm(old => ({
+                  ...old,
+                  bank_account_holder_name: e.target.value
+                }))}
+                placeholder="Name as printed on the bank account"
+                required
+              />
+            </label>
+
+            <label>
+              Bank Name
+              <input
+                type="text"
+                maxLength="150"
+                value={payrollForm.bank_name}
+                onChange={e => setPayrollForm(old => ({
+                  ...old,
+                  bank_name: e.target.value
+                }))}
+                placeholder="e.g. HDFC Bank"
+                required
+              />
+            </label>
+
+            <label>
+              Account Number
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength="34"
+                pattern="[0-9]{6,34}"
+                value={payrollForm.bank_account_number}
+                onChange={e => setPayrollForm(old => ({
+                  ...old,
+                  bank_account_number: e.target.value.replace(/[^0-9]/g, '').slice(0, 34)
+                }))}
+                placeholder="6 to 34 digits"
+                required
+              />
+            </label>
+
+            <label>
+              IFSC Code
+              <input
+                type="text"
+                maxLength="11"
+                pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}"
+                value={payrollForm.bank_ifsc_code}
+                onKeyDown={e => {
+                  // Enter in the IFSC field should never submit/save the payroll form.
+                  if (e.key === 'Enter') e.preventDefault();
+                }}
+                onChange={e => {
+                  const value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11);
+                  setPayrollForm(old => ({ ...old, bank_ifsc_code: value }));
+                  runIfscLookup('payroll', value, (bankName, branchName) => {
+                    setPayrollForm(old => ({
+                      ...old,
+                      bank_name: bankName || old.bank_name,
+                      bank_branch: branchName || old.bank_branch
+                    }));
+                  });
+                }}
+                placeholder="e.g. HDFC0001234"
+                required
+              />
+              {ifscStatus.payroll.message && (
+                <small className="field-hint">{ifscStatus.payroll.message}</small>
+              )}
+            </label>
+
+            <label>
+              Branch Name (optional)
+              <input
+                type="text"
+                maxLength="150"
+                value={payrollForm.bank_branch}
+                onChange={e => setPayrollForm(old => ({
+                  ...old,
+                  bank_branch: e.target.value
+                }))}
+                placeholder="e.g. Andheri West"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="payroll-form-section">
+          <div className="payroll-form-section-head">
+            <h4>Payroll Details</h4>
+            <p>Employee, pay period and gross amounts for this run.</p>
+          </div>
+
+          {!editingPayrollId && payrollForm.employee_id && (
+            payrollStructure ? (
+              <div className="payroll-structure-box">
+                <div className="payroll-structure-head">
+                  <span className="payroll-panel-icon blue"><Wallet size={15} /></span>
+                  <div>
+                    <b>Salary structure applied</b>
+                    <small>
+                      Effective from {formatDate(payrollStructure.effective_from)}
+                      {payrollStructure.effective_to
+                        ? ` to ${formatDate(payrollStructure.effective_to)}`
+                        : ''} · {formatMoney(
+                          payrollFormPeriodDays
+                            ? Math.round((payrollStructure.gross / payrollFormPeriodDays) * 100) / 100
+                            : payrollStructure.gross,
+                          payrollStructure.currency
+                        )} per day · paying {payrollFormPaidDays || payrollFormPeriodDays} of {payrollFormPeriodDays || '—'} days
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={applyStructureToPayroll}
+                  >
+                    Re-apply
+                  </button>
+                </div>
+                <div className="payroll-structure-grid">
+                  <span>Basic Salary<b>{proratedStructureValue(payrollStructure.basic)}</b></span>
+                  <span>HRA<b>{proratedStructureValue(payrollStructure.hra)}</b></span>
+                  {payrollStructure.earnings.map((item, index) => (
+                    <span key={`${item.name}-${index}`}>
+                      {item.name}
+                      <b>{proratedStructureValue(item.amount)}</b>
+                    </span>
+                  ))}
+                  <span>Recurring deductions<b>{proratedStructureValue(payrollStructure.deductionTotal)}</b></span>
+                  <span className="total">Gross pay<b>{proratedStructureValue(payrollStructure.gross)}</b></span>
+                </div>
+              </div>
+            ) : (
+              <div className="payroll-structure-note">
+                <CircleAlert size={14} />
+                <span>
+                  No active salary structure for this employee for the selected period.
+                  Add a structure to auto-fill gross pay, or enter the amount manually.
+                </span>
+              </div>
+            )
+          )}
+
+          <div className="form-grid">
           <label>
             Employee
             <select
               value={payrollForm.employee_id}
-              onChange={e => setPayrollForm(old => ({
-                ...old,
-                employee_id: e.target.value
-              }))}
+              onChange={e => handlePayrollEmployeeChange(e.target.value)}
               required
             >
               <option value="">Select active employee</option>
@@ -3000,10 +3691,7 @@ const [payrollForm, setPayrollForm] = useState({
             <input
               type="date"
               value={payrollForm.period_start}
-              onChange={e => setPayrollForm(old => ({
-                ...old,
-                period_start: e.target.value
-              }))}
+              onChange={e => handlePayrollPeriodChange('period_start', e.target.value)}
               required
             />
           </label>
@@ -3013,10 +3701,7 @@ const [payrollForm, setPayrollForm] = useState({
             <input
               type="date"
               value={payrollForm.period_end}
-              onChange={e => setPayrollForm(old => ({
-                ...old,
-                period_end: e.target.value
-              }))}
+              onChange={e => handlePayrollPeriodChange('period_end', e.target.value)}
               min={payrollForm.period_start || undefined}
               required
             />
@@ -3035,6 +3720,29 @@ const [payrollForm, setPayrollForm] = useState({
               }))}
               required
             />
+            {payrollStructure && (
+              <small className="field-hint">
+                Filled from the salary structure and prorated for days worked. Adjust only for exceptions.
+              </small>
+            )}
+          </label>
+
+          <label>
+            Days Worked
+            <input
+              type="number"
+              min="0"
+              max="31"
+              step="0.5"
+              value={payrollForm.days_worked}
+              onChange={e => handlePayrollDaysChange(e.target.value)}
+              placeholder="e.g. 30"
+            />
+            {payrollStructure && payrollFormPeriodDays > 0 && (
+              <small className="field-hint">
+                Pay period has {payrollFormPeriodDays} days. Pay is calculated for the days entered.
+              </small>
+            )}
           </label>
 
           <label>
@@ -3051,20 +3759,91 @@ const [payrollForm, setPayrollForm] = useState({
             />
           </label>
 
-          <label>
-            Deductions
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              value={payrollForm.deductions}
-              onChange={e => setPayrollForm(old => ({
-                ...old,
-                deductions: e.target.value
-              }))}
-            />
-          </label>
+          <div className="payroll-deductions" style={{ gridColumn: '1 / -1' }}>
+            <small className="muted">
+              Optional Owner Deductions (unticked / 0 by default; no automatic tax or statutory deductions):
+            </small>
+
+            {payrollStructure?.deductionTotal > 0 && (
+              <div className="payroll-structure-deduction">
+                <span>Salary structure deductions (prorated)</span>
+                <b>{proratedStructureValue(payrollStructure.deductionTotal)}</b>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginTop: '8px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(payrollForm.pf_enabled)}
+                  onChange={e => setPayrollForm(old => ({
+                    ...old,
+                    pf_enabled: e.target.checked,
+                    pf_amount: e.target.checked ? old.pf_amount : '0'
+                  }))}
+                />
+                <span>PF Deduction</span>
+                {payrollForm.pf_enabled && (
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={payrollForm.pf_amount}
+                    onChange={e => setPayrollForm(old => ({ ...old, pf_amount: e.target.value }))}
+                    style={{ width: '110px' }}
+                  />
+                )}
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(payrollForm.tax_enabled)}
+                  onChange={e => setPayrollForm(old => ({
+                    ...old,
+                    tax_enabled: e.target.checked,
+                    tax_amount: e.target.checked ? old.tax_amount : '0'
+                  }))}
+                />
+                <span>Tax Deduction</span>
+                {payrollForm.tax_enabled && (
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={payrollForm.tax_amount}
+                    onChange={e => setPayrollForm(old => ({ ...old, tax_amount: e.target.value }))}
+                    style={{ width: '110px' }}
+                  />
+                )}
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(payrollForm.single_deduction_enabled)}
+                  onChange={e => setPayrollForm(old => ({
+                    ...old,
+                    single_deduction_enabled: e.target.checked,
+                    single_deduction_amount: e.target.checked ? old.single_deduction_amount : '0'
+                  }))}
+                />
+                <span>Single Manual Deduction</span>
+                {payrollForm.single_deduction_enabled && (
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={payrollForm.single_deduction_amount}
+                    onChange={e => setPayrollForm(old => ({ ...old, single_deduction_amount: e.target.value }))}
+                    style={{ width: '110px' }}
+                  />
+                )}
+              </label>
+            </div>
+          </div>
         </div>
+      </div>
 
         <div className="modal-actions">
           <button
@@ -3085,43 +3864,46 @@ const [payrollForm, setPayrollForm] = useState({
         </div>
       </form>
     )}
-  </div>
+  </section>
 )}
       {canManage && (
-        <div className="panel">
-          <div className="panel-head">
-            <div>
-              <h3>Salary Structures</h3>
-              <p>Manage employee basic salary and housing allowance.</p>
+        <section className="panel payroll-panel">
+          <header className="payroll-panel-head">
+            <div className="payroll-panel-title">
+              <span className="payroll-panel-icon amber"><CircleAlert size={18} /></span>
+              <div>
+                <h3>Salary Structures</h3>
+                <p>Fixed pay, allowances and recurring deductions per employee.</p>
+              </div>
             </div>
             <button
-              className="btn btn-primary"
+              className="btn btn-primary btn-sm"
               type="button"
               onClick={() => {
                 resetSalaryForm();
                 setSalaryFormOpen(true);
               }}
             >
-              + Add Salary Structure
+              <Plus size={14} /> Add Salary Structure
             </button>
-          </div>
+          </header>
 
-          <div className="salary-summary-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14, margin: '20px 0' }}>
-            <div className="stat-card">
-              <span>Active salary structures</span>
-              <h3>{activeSalaryCount}</h3>
+          <div className="payroll-stats">
+            <div className="payroll-stat">
+              <span>Active structures</span>
+              <b>{activeSalaryCount}</b>
             </div>
-            <div className="stat-card">
-              <span>Total salary structures</span>
-              <h3>{salaryStructures.length}</h3>
+            <div className="payroll-stat">
+              <span>Total structures</span>
+              <b>{salaryStructures.length}</b>
             </div>
-            <div className="stat-card">
+            <div className="payroll-stat">
               <span>Estimated monthly fixed net</span>
-              <h3>{formatMoney(monthlyFixedPayroll, 'INR')}</h3>
+              <b>{formatMoney(monthlyFixedPayroll, 'INR')}</b>
             </div>
           </div>
           {salaryFormOpen && (
-            <form onSubmit={handleSalarySave} className="salary-editor">
+            <form onSubmit={handleSalarySave} className="salary-editor payroll-editor">
               <div className="panel-head">
                 <div>
                   <h3>{editingSalaryId ? 'Edit Compensation Structure' : 'Create Compensation Structure'}</h3>
@@ -3496,21 +4278,34 @@ const [payrollForm, setPayrollForm] = useState({
               </div>
             </form>
           )}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, margin: '20px 0' }}>
-            <input
-              type="search"
-              placeholder="Search employee name or code..."
-              value={salarySearch}
-              onChange={e => setSalarySearch(e.target.value)}
-              aria-label="Search salary structures"
-            />
+          <div className="payroll-filters">
+            <div className="payroll-search">
+              <Search size={15} />
+              <input
+                type="search"
+                placeholder="Search employee name or code..."
+                value={salarySearch}
+                onChange={e => setSalarySearch(e.target.value)}
+                aria-label="Search salary structures"
+              />
+            </div>
             <select value={salaryStatusFilter} onChange={e => setSalaryStatusFilter(e.target.value)} aria-label="Filter salary structure status">
               <option value="all">All structures</option>
               <option value="active">Active only</option>
               <option value="inactive">Inactive only</option>
             </select>
-          </div>          {salaryStructures.length === 0 ? (
-            <p>No salary structures are currently available.</p>
+          </div>
+
+          {filteredSalaryStructures.length === 0 ? (
+            <div className="payroll-empty">
+              <span className="payroll-empty-icon"><CircleAlert size={22} /></span>
+              <b>No salary structures found</b>
+              <span>
+                {salaryStructures.length === 0
+                  ? 'Add a salary structure to start building the payroll run.'
+                  : 'No structures match the current search and status filter.'}
+              </span>
+            </div>
           ) : (
             <Table headers={[
               'Employee', 'Basic Salary', 'HRA', 'Fixed Allowances',
@@ -3546,27 +4341,41 @@ const [payrollForm, setPayrollForm] = useState({
 
                 return (
                   <tr key={record.salary_structure_id}>
-                    <td>{record.full_name || 'Employee'}<br /><small>{record.employee_code || ''}</small></td>
+                    <td>
+                      <div className="payroll-person">
+                        <b>{record.full_name || 'Employee'}</b>
+                        <small>{record.employee_code || `EMP-${record.employee_id}`}</small>
+                      </div>
+                    </td>
                     <td>{formatMoney(record.basic_salary, record.currency)}</td>
                     <td>{formatMoney(record.hra, record.currency)}</td>
                     <td>{formatMoney(fixedAllowances, record.currency)}</td>
                     <td>{formatMoney(variableEarnings, record.currency)}</td>
                     <td>{formatMoney(fixedDeductions, record.currency)}</td>
-                    <td><strong>{formatMoney(fixedNet, record.currency)}</strong></td>
+                    <td className="payroll-net">{formatMoney(fixedNet, record.currency)}</td>
                     <td>{formatDate(record.effective_from)}</td>
                     <td>{record.effective_to ? formatDate(record.effective_to) : 'Open-ended'}</td>
                     <td><Status>{record.is_active ? 'Active' : 'Inactive'}</Status></td>
                     <td>
-                      <button className="btn btn-outline" type="button" onClick={() => handleSalaryEdit(record)}>
-                        Edit
-                      </button>
+                      <div className="payroll-actions">
+                        <button className="btn btn-outline btn-sm" type="button" onClick={() => handleSalaryEdit(record)}>
+                          Edit
+                        </button>
+                        <button
+                          className="btn btn-outline btn-sm btn-danger-outline"
+                          type="button"
+                          onClick={() => handleSalaryDelete(record)}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
               })}
             </Table>
           )}
-        </div>
+        </section>
       )}
 
     </>
@@ -3788,10 +4597,10 @@ const withdrawLeaveRequest = async (id) => {
                  <b>{record.full_name || record.employee_code ||
                    `Employee #${record.employee_id}`}</b>
                </td>
-               <td>{String(record.attendance_date || '').slice(0,10) || 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
+               <td>{String(record.attendance_date || '').slice(0,10) || '—'}</td>
                <td>{record.check_in
                  ? new Date(record.check_in).toLocaleTimeString()
-                 : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
+                 : '—'}</td>
                <td>{record.check_out
                  ? new Date(record.check_out).toLocaleTimeString()
                  : '—'}</td>
@@ -3919,15 +4728,31 @@ const withdrawLeaveRequest = async (id) => {
     return;
   }
 
+  // Open the tab immediately so browsers treat it as part of the click.
+  const previewTab = window.open('', '_blank');
+
   try {
     const blob = await getResumePreview(authToken, resume.resume_id);
     const url = URL.createObjectURL(blob);
 
+    if (previewTab) {
+      previewTab.location.href = url;
+      setTimeout(() => URL.revokeObjectURL(url), 5 * 60 * 1000);
+      setResumePreviewUrl((previousUrl) => {
+        if (previousUrl) URL.revokeObjectURL(previousUrl);
+        return '';
+      });
+      return;
+    }
+
+    // Popup blocked: show the PDF inline as a fallback.
     setResumePreviewUrl((previousUrl) => {
       if (previousUrl) URL.revokeObjectURL(previousUrl);
       return url;
     });
+    toast('Popup blocked. Resume is shown below — allow popups to open it in a new tab.');
   } catch (error) {
+    if (previewTab) previewTab.close();
     toast(error.message || 'Unable to preview resume.');
   }
 };
@@ -4087,7 +4912,7 @@ const statusDisplayMap = {
         {resume.is_current && <span className="status-badge">Current</span>}
         <small>
           {(Number(resume.file_size_bytes) / 1024).toFixed(1)} KB
-          {' ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· '}
+          {' · '}
           {new Date(resume.uploaded_at).toLocaleDateString()}
         </small>
       </div>
@@ -4097,9 +4922,9 @@ const statusDisplayMap = {
           className="btn btn-outline"
           onClick={() => handleResumePreview(resume)}
           disabled={resume.mime_type !== 'application/pdf'}
-          title={resume.mime_type !== 'application/pdf' ? 'PDF preview only' : 'Preview PDF'}
+          title={resume.mime_type !== 'application/pdf' ? 'PDF preview only' : 'Open PDF in a new tab'}
         >
-          <Eye size={14}/> Preview
+          <Eye size={14}/> Open PDF
         </button>
 
         <button
@@ -4113,11 +4938,21 @@ const statusDisplayMap = {
   ))}
 
   {resumePreviewUrl && (
-    <iframe
-      title="Server-stored candidate resume"
-      src={resumePreviewUrl}
-      className="resume-inline-pdf"
-    />
+    <div className="resume-inline-fallback">
+      <p className="muted">Popup blocked — the resume is shown here. Allow popups to open resumes in a new tab.</p>
+      <iframe
+        title="Server-stored candidate resume"
+        src={resumePreviewUrl}
+        className="resume-inline-pdf"
+      />
+      <button
+        type="button"
+        className="btn btn-outline"
+        onClick={() => window.open(resumePreviewUrl, '_blank', 'noopener')}
+      >
+        <Eye size={14}/> Open in new tab
+      </button>
+    </div>
   )}
 </div></div></div></div>
 
@@ -4191,7 +5026,7 @@ const statusDisplayMap = {
         engagementValues.reduce((total, value) => total + value, 0) /
         engagementValues.length
       ).toFixed(2)}%`
-    : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â';
+    : '—';
 
   return (
     <>
@@ -4276,18 +5111,18 @@ const statusDisplayMap = {
                   <b>{influencer.full_name}</b>
                   <small>{influencer.email || 'No email'}</small>
                 </td>
-                <td>{influencer.primary_platform || 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
-                <td>{influencer.niche || 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
-                <td>{influencer.location || 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}</td>
+                <td>{influencer.primary_platform || '—'}</td>
+                <td>{influencer.niche || '—'}</td>
+                <td>{influencer.location || '—'}</td>
                 <td>
                   {influencer.audience_size != null
                     ? Number(influencer.audience_size).toLocaleString('en-IN')
-                    : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}
+                    : '—'}
                 </td>
                 <td>
                   {influencer.engagement_rate != null
                     ? `${influencer.engagement_rate}%`
-                    : 'ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â'}
+                    : '—'}
                 </td>
                 <td>
   <Status>{influencer.status}</Status>
@@ -4727,7 +5562,18 @@ const saveEmployee = async () => {
       department_id: employeeForm.department_id || null,
       employment_type: employeeForm.employment_type,
       employment_status: employeeForm.employment_status,
-      joining_date: employeeForm.joining_date || null
+      joining_date: employeeForm.joining_date || null,
+      gender: employeeForm.gender || null,
+      pan_number: employeeForm.pan_number.trim().toUpperCase() || null,
+      uan_number: employeeForm.uan_number.trim() || null,
+      esic_number: employeeForm.esic_number.trim() || null,
+      work_location: employeeForm.work_location.trim() || null,
+      leaving_date: employeeForm.leaving_date || null,
+      bank_account_holder_name: employeeForm.bank_account_holder_name.trim() || null,
+      bank_name: employeeForm.bank_name.trim() || null,
+      bank_account_number: employeeForm.bank_account_number.trim() || null,
+      bank_ifsc_code: employeeForm.bank_ifsc_code.trim().toUpperCase() || null,
+      bank_branch: employeeForm.bank_branch.trim() || null
     };
 
     let creationResponse = null;
@@ -4758,10 +5604,22 @@ setEmployeeForm({
   department_id: '',
   employment_type: 'full_time',
   employment_status: 'active',
-  joining_date: ''
+  joining_date: '',
+  gender: '',
+  pan_number: '',
+  uan_number: '',
+  esic_number: '',
+  work_location: '',
+  leaving_date: '',
+  bank_account_holder_name: '',
+  bank_name: '',
+  bank_account_number: '',
+  bank_ifsc_code: '',
+  bank_branch: ''
 });
 
 setEditingEmployeeId(null);
+resetIfscLookup('employee');
 
 if (!wasEditing && creationResponse?.temporaryPassword) {
   setCreatedEmployeeCredentials({
@@ -5343,6 +6201,67 @@ const onResumePick = (event) => {
   <label>Joining date
     <input type="date" value={employeeForm.joining_date} onChange={e => setEmployeeForm(old => ({ ...old, joining_date: e.target.value }))} />
   </label>
+
+  <label>Gender
+    <select value={employeeForm.gender} onChange={e => setEmployeeForm(old => ({ ...old, gender: e.target.value }))}>
+      <option value="">Not specified</option>
+      <option value="Male">Male</option>
+      <option value="Female">Female</option>
+      <option value="Other">Other</option>
+    </select>
+  </label>
+
+  <label>Work location
+    <input value={employeeForm.work_location} onChange={e => setEmployeeForm(old => ({ ...old, work_location: e.target.value }))} placeholder="e.g. Mumbai" />
+  </label>
+
+  <label>Leaving date
+    <input type="date" value={employeeForm.leaving_date} onChange={e => setEmployeeForm(old => ({ ...old, leaving_date: e.target.value }))} />
+  </label>
+
+  <label>PAN
+    <input value={employeeForm.pan_number} onChange={e => setEmployeeForm(old => ({ ...old, pan_number: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) }))} placeholder="ABCDE1234F" maxLength={10} />
+  </label>
+
+  <label>UAN
+    <input value={employeeForm.uan_number} onChange={e => setEmployeeForm(old => ({ ...old, uan_number: e.target.value.replace(/[^0-9]/g, '').slice(0, 12) }))} placeholder="12-digit UAN" maxLength={12} />
+  </label>
+
+  <label>ESIC number
+    <input value={employeeForm.esic_number} onChange={e => setEmployeeForm(old => ({ ...old, esic_number: e.target.value.replace(/[^0-9]/g, '').slice(0, 17) }))} placeholder="ESIC insurance number" maxLength={17} />
+  </label>
+
+  <div className="full-form-field employee-form-section">
+    <h4>Bank account details</h4>
+    <p>Saved on the employee profile and auto-filled into payroll runs.</p>
+  </div>
+
+  <label>Account holder name
+    <input value={employeeForm.bank_account_holder_name} onChange={e => setEmployeeForm(old => ({ ...old, bank_account_holder_name: e.target.value }))} placeholder="Name as printed on the bank account" maxLength={150} />
+  </label>
+
+  <label>Bank name
+    <input value={employeeForm.bank_name} onChange={e => setEmployeeForm(old => ({ ...old, bank_name: e.target.value }))} placeholder="e.g. HDFC Bank" maxLength={150} />
+  </label>
+
+  <label>Account number
+    <input value={employeeForm.bank_account_number} onChange={e => setEmployeeForm(old => ({ ...old, bank_account_number: e.target.value.replace(/[^0-9]/g, '').slice(0, 34) }))} placeholder="6 to 34 digits" maxLength={34} />
+  </label>
+
+  <label>IFSC code
+    <input value={employeeForm.bank_ifsc_code} onChange={e => {
+      const value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11);
+      setEmployeeForm(old => ({ ...old, bank_ifsc_code: value }));
+      runIfscLookup('employee', value);
+    }} placeholder="e.g. HDFC0000123" maxLength={11} />
+    {ifscStatus.employee.message && (
+      <small className="field-hint">{ifscStatus.employee.message}</small>
+    )}
+  </label>
+
+  <label>Branch
+    <input value={employeeForm.bank_branch} onChange={e => setEmployeeForm(old => ({ ...old, bank_branch: e.target.value }))} placeholder="e.g. Malad East" maxLength={150} />
+  </label>
 </div>
 
 <div className="modal-actions">
@@ -5351,7 +6270,38 @@ const onResumePick = (event) => {
     <CheckCircle2 size={15}/> Save employee
   </button>
 </div></>:isResumePreview?<>
-<div className="resume-large"><FileText size={42}/><h3>{selectedCandidate.name}</h3><p>{selectedCandidate.role} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {selectedCandidate.experience} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {selectedCandidate.ctc} expected</p><p>Source: {selectedCandidate.source} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· Stage: {selectedCandidate.status}</p><p>Core skills: {selectedCandidate.skills}</p>{selectedCandidate.resumeUrl&&(selectedCandidate.resumeType==='application/pdf'||selectedCandidate.resumeName?.toLowerCase().endsWith('.pdf'))?<iframe title="Full candidate resume" src={selectedCandidate.resumeUrl} className="resume-modal-pdf"/>:selectedCandidate.resumeName?<p>Attached file: <b>{selectedCandidate.resumeName}</b>. Browser preview is available for PDFs; DOC/DOCX files can be downloaded from the preview panel.</p>:<p className="muted">No actual resume file is attached to this sample record.</p>}</div><div className="modal-actions">
+<div className="resume-large"><FileText size={42}/><h3>{selectedCandidate.name}</h3><p>{selectedCandidate.role} · {selectedCandidate.experience} · {selectedCandidate.ctc} expected</p><p>Source: {selectedCandidate.source} · Stage: {selectedCandidate.status}</p><p>Core skills: {selectedCandidate.skills}</p>{(() => {
+  const pdfResumes = (resumeRecords || []).filter(resume => resume.mime_type === 'application/pdf');
+  const latestResume = pdfResumes.find(resume => resume.is_current) || pdfResumes[0];
+
+  if (latestResume) {
+    return (
+      <div className="resume-open-row">
+        <button type="button" className="btn btn-primary" onClick={() => handleResumePreview(latestResume)}>
+          <Eye size={15}/> Open resume PDF in new tab
+        </button>
+        <small>Opens the full PDF in a new browser tab.</small>
+      </div>
+    );
+  }
+
+  if (selectedCandidate.resumeUrl && (selectedCandidate.resumeType === 'application/pdf' || selectedCandidate.resumeName?.toLowerCase().endsWith('.pdf'))) {
+    return (
+      <div className="resume-open-row">
+        <a className="btn btn-primary download-link" href={selectedCandidate.resumeUrl} target="_blank" rel="noreferrer">
+          <Eye size={15}/> Open resume PDF in new tab
+        </a>
+        <small>Opens the full PDF in a new browser tab.</small>
+      </div>
+    );
+  }
+
+  if (selectedCandidate.resumeName) {
+    return <p>Attached file: <b>{selectedCandidate.resumeName}</b>. PDF resumes open in a new tab; DOC/DOCX files can be downloaded from the preview panel.</p>;
+  }
+
+  return <p className="muted">No actual resume file is attached to this sample record.</p>;
+})()}</div><div className="modal-actions">
   <button
     className="btn btn-outline"
     onClick={() => {
@@ -5511,7 +6461,7 @@ const onResumePick = (event) => {
   <button className="btn btn-primary" onClick={saveInfluencer}><CheckCircle2 size={15}/> {editingInfluencerId ? 'Update influencer' : 'Save influencer'}</button>
 </div>
 </>:isCandidateModal?<><div className="form-grid candidate-form-grid">
-<label>Full name *<input value={candidateForm.name} onChange={e=>updateCandidateField('name',e.target.value)} placeholder="e.g. Ayesha Khan" autoFocus/></label><label>Role / position *<input value={candidateForm.role} onChange={e=>updateCandidateField('role',e.target.value)} placeholder="e.g. Graphic Designer"/></label><label>Experience<input value={candidateForm.experience} onChange={e=>updateCandidateField('experience',e.target.value)} placeholder="e.g. 3 years"/></label><label>Expected CTC<input value={candidateForm.ctc} onChange={e=>updateCandidateField('ctc',e.target.value)} placeholder="e.g. 4.5 LPA"/></label><label>Email<input type="email" value={candidateForm.email} onChange={e=>updateCandidateField('email',e.target.value)} placeholder="candidate@example.com"/></label><label>Phone<input value={candidateForm.phone} onChange={e=>updateCandidateField('phone',e.target.value)} placeholder="+91 ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦"/></label><label>Source platform<select value={candidateForm.source} onChange={e=>updateCandidateField('source',e.target.value)}><option>WorkIndia</option><option>Indeed</option><option>LinkedIn</option><option>Hirect</option><option>Direct Application</option><option>Referral</option></select></label><label>Hiring stage<select value={candidateForm.status} onChange={e=>updateCandidateField('status',e.target.value)}>{['New','Shortlisted','Interview','Trial Task','Offer','Hired','Rejected'].map(x=><option key={x}>{x}</option>)}</select></label><label className="full-form-field">Core skills<input value={candidateForm.skills} onChange={e=>updateCandidateField('skills',e.target.value)} placeholder="Photoshop, Figma, Illustrator"/></label></div><div className="upload-zone"><Upload size={25}/><b>{uploadedResume?uploadedResume.file.name:'Attach a resume (optional for Add candidate)'}</b><small>PDF, DOC or DOCX ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· File stays in this browser session; it is not sent to a server.</small><input type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onResumePick}/>{uploadedResume&&<><span className="file-selected-note"><CheckCircle2 size={14}/> Selected ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {(uploadedResume.file.size/1024).toFixed(0)} KB</span>{(uploadedResume.type==='application/pdf'||uploadedResume.file.name.toLowerCase().endsWith('.pdf'))?<iframe title="Selected resume preview" src={uploadedResume.url} className="resume-upload-pdf"/>:<small>Browser preview is available for PDFs only. The DOC/DOCX file will be attached by filename.</small>}</>}</div><p className="helper-note"><CircleAlert size={15}/> Candidate details are saved in React state for this session only. Resume text is not automatically parsed and files are not uploaded to a server.</p><div className="modal-actions"><button className="btn btn-outline" onClick={()=>setModal('')}>Cancel</button><button className="btn btn-primary" onClick={saveCandidate}><CheckCircle2 size={15}/> Save candidate</button></div></>:<><div className="form-grid"><label>Full name / title<input placeholder={modal==='Add task'?'e.g. Landing page redesign':'Enter name or title'}/></label>
+<label>Full name *<input value={candidateForm.name} onChange={e=>updateCandidateField('name',e.target.value)} placeholder="e.g. Ayesha Khan" autoFocus/></label><label>Role / position *<input value={candidateForm.role} onChange={e=>updateCandidateField('role',e.target.value)} placeholder="e.g. Graphic Designer"/></label><label>Experience<input value={candidateForm.experience} onChange={e=>updateCandidateField('experience',e.target.value)} placeholder="e.g. 3 years"/></label><label>Expected CTC<input value={candidateForm.ctc} onChange={e=>updateCandidateField('ctc',e.target.value)} placeholder="e.g. 4.5 LPA"/></label><label>Email<input type="email" value={candidateForm.email} onChange={e=>updateCandidateField('email',e.target.value)} placeholder="candidate@example.com"/></label><label>Phone<input value={candidateForm.phone} onChange={e=>updateCandidateField('phone',e.target.value)} placeholder="+91 98765 43210"/></label><label>Source platform<select value={candidateForm.source} onChange={e=>updateCandidateField('source',e.target.value)}><option>WorkIndia</option><option>Indeed</option><option>LinkedIn</option><option>Hirect</option><option>Direct Application</option><option>Referral</option></select></label><label>Hiring stage<select value={candidateForm.status} onChange={e=>updateCandidateField('status',e.target.value)}>{['New','Shortlisted','Interview','Trial Task','Offer','Hired','Rejected'].map(x=><option key={x}>{x}</option>)}</select></label><label className="full-form-field">Core skills<input value={candidateForm.skills} onChange={e=>updateCandidateField('skills',e.target.value)} placeholder="Photoshop, Figma, Illustrator"/></label></div><div className="upload-zone"><Upload size={25}/><b>{uploadedResume?uploadedResume.file.name:'Attach a resume (optional for Add candidate)'}</b><small>PDF, DOC or DOCX · File stays in this browser session; it is not sent to a server.</small><input type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onResumePick}/>{uploadedResume&&<><span className="file-selected-note"><CheckCircle2 size={14}/> Selected · {(uploadedResume.file.size/1024).toFixed(0)} KB</span>{(uploadedResume.type==='application/pdf'||uploadedResume.file.name.toLowerCase().endsWith('.pdf'))?<iframe title="Selected resume preview" src={uploadedResume.url} className="resume-upload-pdf"/>:<small>Browser preview is available for PDFs only. The DOC/DOCX file will be attached by filename.</small>}</>}</div><p className="helper-note"><CircleAlert size={15}/> Candidate details are saved in React state for this session only. Resume text is not automatically parsed and files are not uploaded to a server.</p><div className="modal-actions"><button className="btn btn-outline" onClick={()=>setModal('')}>Cancel</button><button className="btn btn-primary" onClick={saveCandidate}><CheckCircle2 size={15}/> Save candidate</button></div></>:<><div className="form-grid"><label>Full name / title<input placeholder={modal==='Add task'?'e.g. Landing page redesign':'Enter name or title'}/></label>
 <label>Role / category
   <select defaultValue="">
     <option value="">Select a role</option>
@@ -5648,8 +6598,8 @@ const onResumePick = (event) => {
   };
 
 
- const pageMap={'Dashboard':Dashboard(),'Clients & Retainers':Clients(),'Projects & Campaigns':Projects(),'Content Calendar':Calendar(),'Employees':People(),'Payroll':<Payroll/>,'Attendance & Leave':Attendance(),'Recruitment & Resumes':Recruitment(),'Influencers':Influencers(),'Reports & Analytics':<Reports clientRecords={clientRecords} employeeRecords={employeeRecords} candidateRecords={candidateRecords} candidateDataLoaded={candidateDataLoaded} projectRecords={projectRecords} campaignRecords={campaignRecords} calendarEvents={calendarEvents} attendanceRecords={attendanceRecords} influencerRecords={influencerRecords} retainerRecords={retainerRecords} tasksState={tasksState}/>,
-  'Settings':<SettingsPage authToken={authToken} authUser={authUser} toast={toast} onLogout={handleLogout}/>};
+ const pageMap={'Dashboard':Dashboard(),'Clients & Retainers':Clients(),'Projects & Campaigns':Projects(),'Content Calendar':Calendar(),'Employees':People(),'Payroll':Payroll(),'Attendance & Leave':Attendance(),'Recruitment & Resumes':Recruitment(),'Influencers':Influencers(),'Reports & Analytics':<Reports clientRecords={clientRecords} employeeRecords={employeeRecords} candidateRecords={candidateRecords} candidateDataLoaded={candidateDataLoaded} projectRecords={projectRecords} campaignRecords={campaignRecords} calendarEvents={calendarEvents} attendanceRecords={attendanceRecords} influencerRecords={influencerRecords} retainerRecords={retainerRecords} tasksState={tasksState}/>,
+  'Settings':<SettingsPage authToken={authToken} authUser={authUser} toast={toast} onLogout={handleLogout}/>,...(isOwnerUser?{'Owner Console':<OwnerConsole authToken={authToken} authUser={authUser} toast={toast}/>}:{})};
  if (!authToken || !authUser) {
    return <Login onLogin={handleLogin} loading={authLoading} error={authError} />;
  }

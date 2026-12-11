@@ -1,4 +1,29 @@
-﻿const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+﻿import { notifyRoles, notifyUsers } from './notifications.js';
+
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+const formatNoticeDate = (value) => {
+  if (!value) return '';
+  let date;
+  if (value instanceof Date) {
+    date = value;
+  } else {
+    const text = String(value);
+    date = /^\d{4}-\d{2}-\d{2}/.test(text)
+      ? new Date(`${text.slice(0, 10)}T00:00:00`)
+      : new Date(text);
+  }
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
+const formatNoticeRange = (start, end) => {
+  const from = formatNoticeDate(start);
+  const to = formatNoticeDate(end);
+  if (!from) return to;
+  return from === to ? from : `${from} to ${to}`;
+};
 
 const VALID_REVIEW_DECISIONS = new Set(['approve', 'reject']);
 const VALID_STATUSES = new Set([
@@ -43,7 +68,7 @@ function parsePagination(value, fallback, maximum) {
 
 async function getEmployeeForUser(pool, userId) {
   const result = await pool.query(
-    `SELECT employee_id, department_id, employment_status
+    `SELECT employee_id, department_id, employment_status, full_name
      FROM employees
      WHERE user_id = $1
      LIMIT 1`,
@@ -173,6 +198,13 @@ export function registerLeaveRoutes({
         });
 
         await client.query('COMMIT');
+
+        await notifyRoles(pool, ['owner', 'hr'], {
+          category: 'leave',
+          title: `${employee.full_name || `Employee #${employee.employee_id}`} applied for ${request.leave_type}`,
+          body: formatNoticeRange(request.start_date, request.end_date),
+          tab: 'Attendance & Leave'
+        }, { excludeUserId: req.user.user_id });
 
         return res.status(201).json({
           message: 'Leave request submitted successfully.',
@@ -594,6 +626,15 @@ export function registerLeaveRoutes({
         });
 
         await client.query('COMMIT');
+
+        if (current.employee_user_id) {
+          await notifyUsers(pool, [current.employee_user_id], {
+            category: 'leave',
+            title: `Leave request ${newStatus}`,
+            body: `${request.leave_type} · ${formatNoticeRange(request.start_date, request.end_date)}`,
+            tab: 'Attendance & Leave'
+          });
+        }
 
         return res.json({
           message: `Leave request ${newStatus} successfully.`,

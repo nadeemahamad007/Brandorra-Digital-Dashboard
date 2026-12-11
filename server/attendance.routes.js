@@ -1,3 +1,5 @@
+import { notifyRoles, notifyEmployee } from './notifications.js';
+
 const VALID_STATUSES = new Set([
   'present',
   'absent',
@@ -35,7 +37,7 @@ function parseTimestamp(value) {
 
 async function getEmployeeForUser(pool, userId) {
   const result = await pool.query(
-    `SELECT employee_id, department_id, employment_status
+    `SELECT employee_id, department_id, employment_status, full_name
      FROM employees
      WHERE user_id = $1
      LIMIT 1`,
@@ -44,6 +46,34 @@ async function getEmployeeForUser(pool, userId) {
 
   return result.rows[0] || null;
 }
+
+const formatAttendanceTime = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toLocaleTimeString('en-IN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Asia/Kolkata'
+      });
+};
+
+const formatAttendanceDate = (value) => {
+  if (!value) return '';
+  let date;
+  if (value instanceof Date) {
+    date = value;
+  } else {
+    const text = String(value);
+    date = /^\d{4}-\d{2}-\d{2}/.test(text)
+      ? new Date(`${text.slice(0, 10)}T00:00:00`)
+      : new Date(text);
+  }
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+};
 
 function validateDateFilters(req, res) {
   const { from, to } = req.query;
@@ -138,6 +168,13 @@ export function registerAttendanceRoutes({
         });
 
         await client.query('COMMIT');
+
+        await notifyRoles(pool, ['owner', 'hr'], {
+          category: 'attendance',
+          title: `${employee.full_name || `Employee #${employee.employee_id}`} checked in`,
+          body: `${formatAttendanceTime(result.rows[0].check_in) || 'Today'} · ${formatAttendanceDate(result.rows[0].attendance_date)}`,
+          tab: 'Attendance & Leave'
+        }, { excludeUserId: req.user.user_id });
 
         return res.status(201).json({
           message: 'Check-in recorded successfully.',
@@ -236,6 +273,13 @@ export function registerAttendanceRoutes({
         });
 
         await client.query('COMMIT');
+
+        await notifyRoles(pool, ['owner', 'hr'], {
+          category: 'attendance',
+          title: `${employee.full_name || `Employee #${employee.employee_id}`} checked out`,
+          body: `${formatAttendanceTime(result.rows[0].check_out) || 'Today'} · ${formatAttendanceDate(result.rows[0].attendance_date)}`,
+          tab: 'Attendance & Leave'
+        }, { excludeUserId: req.user.user_id });
 
         return res.status(200).json({
           message: 'Check-out recorded successfully.',
@@ -491,6 +535,13 @@ export function registerAttendanceRoutes({
 
         await client.query('COMMIT');
 
+        await notifyEmployee(pool, employee_id, {
+          category: 'attendance',
+          title: `Attendance marked as ${String(attendance_status).replace('_', ' ')}`,
+          body: formatAttendanceDate(attendance_date),
+          tab: 'Attendance & Leave'
+        });
+
         return res.status(201).json({
           message: 'Attendance marked successfully.',
           attendance: result.rows[0],
@@ -642,6 +693,13 @@ export function registerAttendanceRoutes({
         });
 
         await client.query('COMMIT');
+
+        await notifyEmployee(pool, updated.rows[0].employee_id, {
+          category: 'attendance',
+          title: 'Attendance record updated',
+          body: `${formatAttendanceDate(updated.rows[0].attendance_date)} · by ${req.user.full_name || 'Owner'}`,
+          tab: 'Attendance & Leave'
+        });
 
         return res.json({
           message: 'Attendance corrected successfully.',

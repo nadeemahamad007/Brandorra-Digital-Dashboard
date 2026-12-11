@@ -6,7 +6,8 @@
   "description": "Backend API foundation for the Brandorra Digital Dashboard",
   "scripts": {
     "dev": "node --watch index.js",
-    "start": "node index.js"
+    "start": "node index.js",
+    "seed:payroll": "node seed-payroll-test-data.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -18,6 +19,7 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.5.0",
+    "pdfkit": "^0.21.0",
     "pg": "^8.13.1",
     "yauzl": "^3.4.0"
   }

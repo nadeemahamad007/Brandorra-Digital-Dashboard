@@ -1,0 +1,39 @@
+import dotenv from 'dotenv';
+import pg from 'pg';
+import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+const scriptDir = new URL('.', import.meta.url);
+dotenv.config({ path: fileURLToPath(new URL('./.env', scriptDir)) });
+
+const { Pool } = pg;
+const required = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'];
+const missing = required.filter((key) => !process.env[key]);
+
+if (missing.length) {
+  throw new Error(`Missing database environment variables: ${missing.join(', ')}`);
+}
+
+const pool = new Pool({
+  host: process.env.DB_HOST,
+  port: Number(process.env.DB_PORT || 5432),
+  database: process.env.DB_NAME,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: true } : false
+});
+
+try {
+  const sql = (await fs.readFile(
+    new URL('./migrations/019_notifications.sql', scriptDir),
+    'utf8'
+  )).replace(/^\uFEFF/, '');
+
+  await pool.query(sql);
+  console.log('Migration 019 applied successfully.');
+} catch (error) {
+  console.error('Migration 019 failed:', error.message);
+  process.exitCode = 1;
+} finally {
+  await pool.end();
+}

@@ -15,6 +15,9 @@ import { registerProjectTaskRoutes } from './project-tasks.routes.js';
 import { registerCampaignRoutes } from './campaigns.routes.js';
 import { registerContentCalendarRoutes } from './content-calendar.routes.js';
 import { registerPayrollRoutes } from './payroll.routes.js';
+import { registerNotificationRoutes } from './notifications.routes.js';
+import { registerIfscRoutes } from './ifsc.routes.js';
+import { registerOwnerConsoleRoutes } from './owner.routes.js';
 import cors from 'cors';
 
 import helmet from 'helmet';
@@ -1867,6 +1870,28 @@ const employeeColumns = [
 
   'employment_status',
 
+  'gender',
+
+  'pan_number',
+
+  'esic_number',
+
+  'uan_number',
+
+  'work_location',
+
+  'leaving_date',
+
+  'bank_account_holder_name',
+
+  'bank_name',
+
+  'bank_account_number',
+
+  'bank_ifsc_code',
+
+  'bank_branch',
+
 ];
 
 
@@ -2087,7 +2112,17 @@ app.get(
 
            full_name, work_email, phone, job_title, employment_type,
 
-           joining_date, employment_status, created_at, updated_at
+           joining_date::text AS joining_date,
+
+           gender, pan_number, esic_number, uan_number, work_location,
+
+           leaving_date::text AS leaving_date,
+
+           bank_account_holder_name, bank_name, bank_account_number,
+
+           bank_ifsc_code, bank_branch,
+
+           employment_status, created_at, updated_at
 
          FROM employees
 
@@ -2193,7 +2228,17 @@ app.get(
 
            full_name, work_email, phone, job_title, employment_type,
 
-           joining_date, employment_status, created_at, updated_at
+           joining_date::text AS joining_date,
+
+           gender, pan_number, esic_number, uan_number, work_location,
+
+           leaving_date::text AS leaving_date,
+
+           bank_account_holder_name, bank_name, bank_account_number,
+
+           bank_ifsc_code, bank_branch,
+
+           employment_status, created_at, updated_at
 
          FROM employees
 
@@ -2262,6 +2307,16 @@ app.post(
       'work_email',
       'phone',
       'job_title',
+      'gender',
+      'pan_number',
+      'esic_number',
+      'uan_number',
+      'work_location',
+      'bank_account_holder_name',
+      'bank_name',
+      'bank_account_number',
+      'bank_ifsc_code',
+      'bank_branch',
     ]) {
       const maxLength = field === 'work_email' ? 254 : 150;
       const result = optionalText(body[field], maxLength, field);
@@ -2342,6 +2397,55 @@ app.post(
       body.employment_status || 'active';
     valuesByColumn.joining_date =
       body.joining_date || null;
+
+    for (const dateField of ['leaving_date']) {
+      if (body[dateField] && !validDate(body[dateField])) {
+        return res.status(400).json({
+          error: `${dateField} must be a valid date in YYYY-MM-DD format`,
+        });
+      }
+      valuesByColumn[dateField] = body[dateField] || null;
+    }
+
+    if (valuesByColumn.pan_number) {
+      valuesByColumn.pan_number = valuesByColumn.pan_number.toUpperCase();
+      if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(valuesByColumn.pan_number)) {
+        return res.status(400).json({ error: 'pan_number is not a valid PAN' });
+      }
+    }
+
+    for (const digitsField of ['uan_number', 'esic_number']) {
+      if (valuesByColumn[digitsField]) {
+        valuesByColumn[digitsField] = valuesByColumn[digitsField].replace(/\s+/g, '');
+        if (!/^\d{6,20}$/.test(valuesByColumn[digitsField])) {
+          return res.status(400).json({
+            error: `${digitsField} must contain 6 to 20 digits`,
+          });
+        }
+      }
+    }
+
+    if (valuesByColumn.bank_account_number) {
+      valuesByColumn.bank_account_number =
+        valuesByColumn.bank_account_number.replace(/\s+/g, '');
+
+      if (!/^\d{6,34}$/.test(valuesByColumn.bank_account_number)) {
+        return res.status(400).json({
+          error: 'bank_account_number must contain 6 to 34 digits',
+        });
+      }
+    }
+
+    if (valuesByColumn.bank_ifsc_code) {
+      valuesByColumn.bank_ifsc_code =
+        valuesByColumn.bank_ifsc_code.replace(/\s+/g, '').toUpperCase();
+
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(valuesByColumn.bank_ifsc_code)) {
+        return res.status(400).json({
+          error: 'bank_ifsc_code must be a valid IFSC code',
+        });
+      }
+    }
 
     let client;
     let transactionStarted = false;
@@ -2450,8 +2554,10 @@ app.post(
          RETURNING
            employee_id, user_id, department_id, employee_code,
            full_name, work_email, phone, job_title,
-           employment_type, joining_date, employment_status,
-           created_at, updated_at`,
+           employment_type, joining_date::text AS joining_date,
+           gender, pan_number, esic_number, uan_number, work_location,
+           leaving_date::text AS leaving_date,
+           employment_status, created_at, updated_at`,
         insertValues
       );
 
@@ -2596,7 +2702,7 @@ app.patch(
 
       } else if (
 
-        ['employee_code', 'work_email', 'phone', 'job_title'].includes(field)
+        ['employee_code', 'work_email', 'phone', 'job_title', 'gender', 'work_location', 'bank_account_holder_name', 'bank_name', 'bank_branch'].includes(field)
 
       ) {
 
@@ -2660,7 +2766,54 @@ app.patch(
 
         valuesByColumn[field] = value;
 
-      } else if (field === 'joining_date') {
+      } else if (['bank_account_number', 'bank_ifsc_code'].includes(field)) {
+        if (value === null || value === '') {
+          valuesByColumn[field] = null;
+        } else {
+          const cleaned = String(value).replace(/\s+/g, '').toUpperCase();
+
+          if (field === 'bank_account_number') {
+            if (!/^\d{6,34}$/.test(cleaned)) {
+              return res.status(400).json({
+                error: 'bank_account_number must contain 6 to 34 digits',
+              });
+            }
+          } else if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleaned)) {
+            return res.status(400).json({
+              error: 'bank_ifsc_code must be a valid IFSC code',
+            });
+          }
+
+          valuesByColumn[field] = cleaned;
+        }
+      } else if (['pan_number', 'uan_number', 'esic_number'].includes(field)) {
+        if (value === null || value === '') {
+
+          valuesByColumn[field] = null;
+
+        } else {
+
+          const cleaned = String(value).replace(/\s+/g, '').toUpperCase();
+
+          if (field === 'pan_number' && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(cleaned)) {
+
+            return res.status(400).json({ error: 'pan_number is not a valid PAN' });
+
+          }
+
+          if (field !== 'pan_number' && !/^\d{6,20}$/.test(cleaned)) {
+
+            return res.status(400).json({
+              error: `${field} must contain 6 to 20 digits`,
+            });
+
+          }
+
+          valuesByColumn[field] = cleaned;
+
+        }
+
+      } else if (['joining_date', 'leaving_date'].includes(field)) {
 
         if (value === null || value === '') {
 
@@ -2670,7 +2823,7 @@ app.patch(
 
           return res.status(400).json({
 
-            error: 'joining_date must be a valid date in YYYY-MM-DD format',
+            error: `${field} must be a valid date in YYYY-MM-DD format`,
 
           });
 
@@ -2728,7 +2881,17 @@ app.patch(
 
            full_name, work_email, phone, job_title, employment_type,
 
-           joining_date, employment_status, created_at, updated_at`,
+           joining_date::text AS joining_date,
+
+           gender, pan_number, esic_number, uan_number, work_location,
+
+           leaving_date::text AS leaving_date,
+
+           bank_account_holder_name, bank_name, bank_account_number,
+
+           bank_ifsc_code, bank_branch,
+
+           employment_status, created_at, updated_at`,
 
         values
 
@@ -4031,6 +4194,23 @@ registerPayrollRoutes({
   requireAuth,
   requirePermission,
   writeAuditTransaction
+});
+registerNotificationRoutes({
+  app,
+  pool,
+  requireDatabase,
+  requireAuth
+});
+registerIfscRoutes({
+  app,
+  requireDatabase,
+  requireAuth
+});
+registerOwnerConsoleRoutes({
+  app,
+  pool,
+  requireDatabase,
+  requireAuth
 });
 /* Retainers API */
 
