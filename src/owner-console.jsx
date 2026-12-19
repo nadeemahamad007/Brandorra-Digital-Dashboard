@@ -21,8 +21,10 @@ import {
   Save,
   Link2,
   Upload,
-  Eye
+  Eye,
+  KeyRound
 } from 'lucide-react';
+import { OwnerTools } from './owner-tools';
 import {
   API_BASE_URL,
   getOwnerOverview,
@@ -97,6 +99,13 @@ const HUBS = [
     icon: FileSpreadsheet,
     desc: 'Connections, mappings & sync history',
     tabs: ['Connected Sheets', 'Sources & Mapping', 'Sync History']
+  },
+  {
+    name: 'Tools & Subscriptions',
+    provider: 'tools',
+    icon: KeyRound,
+    desc: 'Company tools, spend & renewals',
+    tabs: ['Overview', 'All Tools', 'Renewals & Alerts']
   }
 ];
 
@@ -2826,6 +2835,18 @@ export function OwnerConsole({ authToken, authUser, toast }) {
   };
 
   const renderHub = () => {
+    if (hub === 'Tools & Subscriptions') {
+      return (
+        <OwnerTools
+          authToken={authToken}
+          authUser={authUser}
+          toast={toast}
+          tab={tab}
+          onTabChange={setTab}
+        />
+      );
+    }
+
     if (hub === 'WorkIndia Hiring') {
       if (tab === 'Import Candidates') return renderImportTab();
       if (tab === 'Requisitions / Jobs') return renderRequisitionsTab();

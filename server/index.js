@@ -1244,7 +1244,7 @@ app.post(
 
         error:
 
-          'Provide a valid name, email, and password of 12ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“1024 characters',
+          'Provide a valid name, email, and password of 12-1024 characters',
 
       });
 
@@ -4231,6 +4231,12 @@ const billingFrequencies = new Set([
 ]);
 
 const retainerTextFields = ['retainer_name', 'notes'];
+const retainerOptionalTextLimits = {
+  plan_name: 180,
+  service_scope: 4000,
+  payment_terms: 120,
+  account_manager: 150
+};
 
 function isValidRetainerId(value) {
   return typeof value === 'string' && /^[1-9]\d*$/.test(value);
@@ -4256,7 +4262,13 @@ function validateRetainerBody(body, partial = false) {
     'start_date',
     'end_date',
     'status',
-    'notes'
+    'notes',
+    'plan_name',
+    'service_scope',
+    'renewal_date',
+    'auto_renew',
+    'payment_terms',
+    'account_manager'
   ];
 
   const supplied = Object.keys(body);
@@ -4285,7 +4297,7 @@ function validateRetainerBody(body, partial = false) {
         !value.trim() ||
         value.trim().length > 255
       ) {
-        return { error: 'retainer_name must contain 1ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã¢â‚¬Å“255 characters' };
+        return { error: 'retainer_name must contain 1-255 characters' };
       }
       result.retainer_name = value.trim();
     } else if (field === 'fee_amount') {
@@ -4315,13 +4327,29 @@ function validateRetainerBody(body, partial = false) {
         return { error: 'Invalid retainer status' };
       }
       result.status = value;
-    } else if (['start_date', 'end_date'].includes(field)) {
+    } else if (['start_date', 'end_date', 'renewal_date'].includes(field)) {
       if (value === null || value === '') {
         result[field] = null;
       } else if (!isValidRetainerDate(value)) {
         return { error: `${field} must be a valid YYYY-MM-DD date` };
       } else {
         result[field] = value;
+      }
+    } else if (field === 'auto_renew') {
+      if (typeof value !== 'boolean') {
+        return { error: 'auto_renew must be true or false' };
+      }
+      result.auto_renew = value;
+    } else if (Object.prototype.hasOwnProperty.call(retainerOptionalTextLimits, field)) {
+      if (value === null) {
+        result[field] = null;
+      } else if (
+        typeof value !== 'string' ||
+        value.length > retainerOptionalTextLimits[field]
+      ) {
+        return { error: `Invalid ${field}` };
+      } else {
+        result[field] = value.trim() || null;
       }
     } else if (retainerTextFields.includes(field)) {
       if (value === null) {
@@ -4352,6 +4380,46 @@ function validateRetainerBody(body, partial = false) {
   return { value: result };
 }
 
+const retainerCycleAdd = (dateStr, frequency) => {
+  const base = dateStr && isValidRetainerDate(String(dateStr).slice(0, 10))
+    ? new Date(`${String(dateStr).slice(0, 10)}T00:00:00.000Z`)
+    : new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const next = new Date(base.getTime());
+  if (frequency === 'one_time') return null;
+  if (frequency === 'weekly') next.setUTCDate(next.getUTCDate() + 7);
+  else if (frequency === 'quarterly') next.setUTCMonth(next.getUTCMonth() + 3);
+  else if (frequency === 'annually') next.setUTCFullYear(next.getUTCFullYear() + 1);
+  else next.setUTCMonth(next.getUTCMonth() + 1);
+  return next.toISOString().slice(0, 10);
+};
+
+const insertRetainerHistory = async (retainerId, entry) => {
+  await pool.query(
+    `INSERT INTO retainer_history
+       (retainer_id, event_type, old_fee_amount, new_fee_amount,
+        old_start_date, new_start_date, old_end_date, new_end_date,
+        old_renewal_date, new_renewal_date, old_status, new_status,
+        note, performed_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    [
+      retainerId,
+      entry.event_type || 'updated',
+      entry.old_fee_amount ?? null,
+      entry.new_fee_amount ?? null,
+      entry.old_start_date ?? null,
+      entry.new_start_date ?? null,
+      entry.old_end_date ?? null,
+      entry.new_end_date ?? null,
+      entry.old_renewal_date ?? null,
+      entry.new_renewal_date ?? null,
+      entry.old_status ?? null,
+      entry.new_status ?? null,
+      entry.note ?? null,
+      entry.performed_by ?? null
+    ]
+  );
+};
+
 // List retainers with pagination and optional filters.
 app.get(
   '/api/retainers',
@@ -4372,8 +4440,18 @@ app.get(
         });
       }
 
+      const includeArchived = ['1', 'true', 'yes'].includes(
+        String(
+          req.query.include_archived ?? req.query.includeArchived ?? ''
+        ).toLowerCase()
+      );
+
       const conditions = [];
       const values = [];
+
+      if (!includeArchived) {
+        conditions.push('r.archived_at IS NULL');
+      }
 
       if (req.query.status !== undefined) {
         if (
@@ -4398,8 +4476,12 @@ app.get(
         if (typeof req.query.search !== 'string' || req.query.search.length > 100) {
           return res.status(400).json({ error: 'search must be at most 100 characters' });
         }
-        values.push(`%${req.query.search.trim()}%`);
-        conditions.push(`(r.retainer_name ILIKE $${values.length} OR c.client_name ILIKE $${values.length})`);
+        const searchTerm = `%${req.query.search.trim()}%`;
+        values.push(searchTerm);
+        const searchIndex = values.length;
+        conditions.push(
+          `(r.retainer_name ILIKE $${searchIndex} OR c.client_name ILIKE $${searchIndex} OR COALESCE(r.plan_name, '') ILIKE $${searchIndex} OR COALESCE(r.account_manager, '') ILIKE $${searchIndex})`
+        );
       }
 
       const whereClause = conditions.length
@@ -4426,11 +4508,15 @@ app.get(
                 r.billing_frequency,
                 r.start_date::text AS start_date,
                 r.end_date::text AS end_date,
-                r.status, r.notes, r.created_at, r.updated_at
+                r.status, r.notes,
+                r.plan_name, r.service_scope,
+                r.renewal_date::text AS renewal_date,
+                r.auto_renew, r.payment_terms, r.account_manager,
+                r.archived_at, r.created_at, r.updated_at
          FROM retainers r
          JOIN clients c ON c.client_id = r.client_id
          ${whereClause}
-         ORDER BY r.created_at DESC, r.retainer_id DESC
+         ORDER BY r.archived_at NULLS FIRST, r.created_at DESC, r.retainer_id DESC
          LIMIT $${listValues.length - 1}
          OFFSET $${listValues.length}`,
         listValues
@@ -4470,8 +4556,12 @@ app.get(
                 r.retainer_name, r.fee_amount, r.currency,
                 r.billing_frequency,
                 r.start_date::text AS start_date,
-                r.end_date::text AS end_date,    
-                r.status, r.notes, r.created_at, r.updated_at
+                r.end_date::text AS end_date,
+                r.status, r.notes,
+                r.plan_name, r.service_scope,
+                r.renewal_date::text AS renewal_date,
+                r.auto_renew, r.payment_terms, r.account_manager,
+                r.archived_at, r.created_at, r.updated_at
          FROM retainers r
          JOIN clients c ON c.client_id = r.client_id
          WHERE r.retainer_id = $1`,
@@ -4506,8 +4596,10 @@ app.post(
       const result = await pool.query(
         `INSERT INTO retainers
            (client_id, retainer_name, fee_amount, currency,
-            billing_frequency, start_date, end_date, status, notes)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            billing_frequency, start_date, end_date, status, notes,
+            plan_name, service_scope, renewal_date, auto_renew,
+            payment_terms, account_manager)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          RETURNING
            retainer_id,
            client_id,
@@ -4519,6 +4611,13 @@ app.post(
            end_date::text AS end_date,
            status,
            notes,
+           plan_name,
+           service_scope,
+           renewal_date::text AS renewal_date,
+           auto_renew,
+           payment_terms,
+           account_manager,
+           archived_at,
            created_at,
            updated_at`,
         [
@@ -4530,11 +4629,28 @@ app.post(
           data.start_date,
           data.end_date,
           data.status,
-          data.notes
+          data.notes,
+          data.plan_name ?? null,
+          data.service_scope ?? null,
+          data.renewal_date ?? data.end_date ?? null,
+          data.auto_renew ?? false,
+          data.payment_terms ?? null,
+          data.account_manager ?? null
         ]
       );
 
       const retainer = result.rows[0];
+
+      await insertRetainerHistory(retainer.retainer_id, {
+        event_type: 'created',
+        new_fee_amount: retainer.fee_amount,
+        new_start_date: retainer.start_date,
+        new_end_date: retainer.end_date,
+        new_renewal_date: retainer.renewal_date,
+        new_status: retainer.status,
+        note: 'Retainer created',
+        performed_by: req.user.user_id
+      });
 
       await writeAudit({
         actorUserId: req.user.user_id,
@@ -4577,6 +4693,24 @@ app.patch(
       }
 
       const data = validation.value;
+
+      const previousResult = await pool.query(
+        `SELECT retainer_id, client_id, retainer_name, fee_amount,
+                currency, billing_frequency,
+                start_date::text AS start_date,
+                end_date::text AS end_date,
+                renewal_date::text AS renewal_date,
+                status, notes
+         FROM retainers
+         WHERE retainer_id = $1`,
+        [req.params.id]
+      );
+
+      if (previousResult.rowCount === 0) {
+        return res.status(404).json({ error: 'Retainer not found' });
+      }
+
+      const previous = previousResult.rows[0];
       const fields = Object.keys(data);
       const values = fields.map((field) => data[field]);
       const assignments = fields.map(
@@ -4586,7 +4720,7 @@ app.patch(
       assignments.push('updated_at = NOW()');
       values.push(req.params.id);
 
-            const result = await pool.query(
+      const result = await pool.query(
         `UPDATE retainers
          SET ${assignments.join(', ')}
          WHERE retainer_id = $${values.length}
@@ -4601,6 +4735,13 @@ app.patch(
            end_date::text AS end_date,
            status,
            notes,
+           plan_name,
+           service_scope,
+           renewal_date::text AS renewal_date,
+           auto_renew,
+           payment_terms,
+           account_manager,
+           archived_at,
            created_at,
            updated_at`,
         values
@@ -4611,6 +4752,32 @@ app.patch(
       }
 
       const retainer = result.rows[0];
+
+      const feeChanged =
+        Number(previous.fee_amount ?? 0) !== Number(retainer.fee_amount ?? 0);
+      const statusChanged = previous.status !== retainer.status;
+      const startChanged = (previous.start_date || null) !== (retainer.start_date || null);
+      const endChanged = (previous.end_date || null) !== (retainer.end_date || null);
+      const renewalChanged =
+        (previous.renewal_date || null) !== (retainer.renewal_date || null);
+
+      if (feeChanged || statusChanged || startChanged || endChanged || renewalChanged) {
+        await insertRetainerHistory(retainer.retainer_id, {
+          event_type: 'updated',
+          old_fee_amount: feeChanged ? previous.fee_amount : null,
+          new_fee_amount: feeChanged ? retainer.fee_amount : null,
+          old_start_date: startChanged ? previous.start_date : null,
+          new_start_date: startChanged ? retainer.start_date : null,
+          old_end_date: endChanged ? previous.end_date : null,
+          new_end_date: endChanged ? retainer.end_date : null,
+          old_renewal_date: renewalChanged ? previous.renewal_date : null,
+          new_renewal_date: renewalChanged ? retainer.renewal_date : null,
+          old_status: statusChanged ? previous.status : null,
+          new_status: statusChanged ? retainer.status : null,
+          note: null,
+          performed_by: req.user.user_id
+        });
+      }
 
       await writeAudit({
         actorUserId: req.user.user_id,
@@ -4632,7 +4799,7 @@ app.patch(
   }
 );
 
-// Delete a retainer.
+// Archive a retainer (records and renewal history are kept).
 app.delete(
   '/api/retainers/:id',
   requireDatabase,
@@ -4645,21 +4812,33 @@ app.delete(
       }
 
       const result = await pool.query(
-        `DELETE FROM retainers
-         WHERE retainer_id = $1
-         RETURNING retainer_id, client_id, retainer_name`,
+        `UPDATE retainers
+         SET archived_at = NOW(), updated_at = NOW()
+         WHERE retainer_id = $1 AND archived_at IS NULL
+         RETURNING retainer_id, client_id, retainer_name, status,
+                   fee_amount, currency, archived_at`,
         [req.params.id]
       );
 
       if (result.rowCount === 0) {
-        return res.status(404).json({ error: 'Retainer not found' });
+        return res.status(404).json({
+          error: 'Retainer not found or already archived'
+        });
       }
 
       const retainer = result.rows[0];
 
+      await insertRetainerHistory(retainer.retainer_id, {
+        event_type: 'archived',
+        old_fee_amount: retainer.fee_amount,
+        old_status: retainer.status,
+        note: 'Retainer archived (history retained)',
+        performed_by: req.user.user_id
+      });
+
       await writeAudit({
         actorUserId: req.user.user_id,
-        action: 'retainer_deleted',
+        action: 'retainer_archived',
         entityType: 'retainer',
         entityId: String(retainer.retainer_id),
         details: {
@@ -4671,9 +4850,329 @@ app.delete(
       });
 
       return res.json({
-        message: 'Retainer deleted successfully',
+        message: 'Retainer archived successfully',
         retainer
       });
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+// Restore an archived retainer.
+app.post(
+  '/api/retainers/:id/restore',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.edit'),
+  async (req, res, next) => {
+    try {
+      if (!isValidRetainerId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid retainer ID' });
+      }
+
+      const result = await pool.query(
+        `UPDATE retainers
+         SET archived_at = NULL, updated_at = NOW()
+         WHERE retainer_id = $1 AND archived_at IS NOT NULL
+         RETURNING
+           retainer_id,
+           client_id,
+           retainer_name,
+           fee_amount,
+           currency,
+           billing_frequency,
+           start_date::text AS start_date,
+           end_date::text AS end_date,
+           status,
+           notes,
+           plan_name,
+           service_scope,
+           renewal_date::text AS renewal_date,
+           auto_renew,
+           payment_terms,
+           account_manager,
+           archived_at,
+           created_at,
+           updated_at`,
+        [req.params.id]
+      );
+
+      if (result.rowCount === 0) {
+        return res.status(404).json({
+          error: 'Retainer not found or not archived'
+        });
+      }
+
+      const retainer = result.rows[0];
+
+      await insertRetainerHistory(retainer.retainer_id, {
+        event_type: 'restored',
+        new_fee_amount: retainer.fee_amount,
+        new_renewal_date: retainer.renewal_date,
+        new_status: retainer.status,
+        note: 'Retainer restored from archive',
+        performed_by: req.user.user_id
+      });
+
+      await writeAudit({
+        actorUserId: req.user.user_id,
+        action: 'retainer_restored',
+        entityType: 'retainer',
+        entityId: String(retainer.retainer_id),
+        details: { retainer_name: retainer.retainer_name },
+        ipAddress: getClientIp(req),
+        requestId: req.requestId
+      });
+
+      return res.json({ message: 'Retainer restored successfully', retainer });
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+// Renew a client retainer / subscription: updates fee, renewal date & keeps history.
+app.post(
+  '/api/retainers/:id/renew',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.edit'),
+  async (req, res, next) => {
+    try {
+      if (!isValidRetainerId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid retainer ID' });
+      }
+
+      const body = req.body ?? {};
+      const supplied = Object.keys(body);
+      const allowedFields = [
+        'new_fee_amount',
+        'new_renewal_date',
+        'new_end_date',
+        'new_status',
+        'note'
+      ];
+
+      if (supplied.some((field) => !allowedFields.includes(field))) {
+        return res.status(400).json({ error: 'Request contains unsupported fields' });
+      }
+
+      const currentResult = await pool.query(
+        `SELECT retainer_id, client_id, retainer_name, fee_amount, currency,
+                billing_frequency,
+                start_date::text AS start_date,
+                end_date::text AS end_date,
+                renewal_date::text AS renewal_date,
+                status, notes
+         FROM retainers
+         WHERE retainer_id = $1`,
+        [req.params.id]
+      );
+
+      if (currentResult.rowCount === 0) {
+        return res.status(404).json({ error: 'Retainer not found' });
+      }
+
+      const current = currentResult.rows[0];
+
+      let newFee = current.fee_amount;
+      if (Object.prototype.hasOwnProperty.call(body, 'new_fee_amount')) {
+        const value = body.new_fee_amount;
+        if (value === null || value === '') {
+          newFee = null;
+        } else if (
+          !['string', 'number'].includes(typeof value) ||
+          !Number.isFinite(Number(value)) ||
+          Number(value) < 0
+        ) {
+          return res.status(400).json({
+            error: 'new_fee_amount must be a non-negative number or null'
+          });
+        } else {
+          newFee = String(value);
+        }
+      }
+
+      let newRenewalDate;
+      if (
+        Object.prototype.hasOwnProperty.call(body, 'new_renewal_date') &&
+        body.new_renewal_date
+      ) {
+        if (!isValidRetainerDate(body.new_renewal_date)) {
+          return res.status(400).json({
+            error: 'new_renewal_date must be a valid YYYY-MM-DD date'
+          });
+        }
+        newRenewalDate = body.new_renewal_date;
+      } else {
+        const today = new Date().toISOString().slice(0, 10);
+        let candidate = current.renewal_date || current.end_date ||
+          current.start_date || today;
+        if (current.billing_frequency === 'one_time') {
+          newRenewalDate = current.renewal_date || today;
+        } else {
+          candidate = retainerCycleAdd(candidate, current.billing_frequency) || today;
+          let guard = 0;
+          while (
+            candidate < today &&
+            current.billing_frequency !== 'one_time' &&
+            guard < 36
+          ) {
+            candidate = retainerCycleAdd(candidate, current.billing_frequency) || today;
+            guard += 1;
+          }
+          newRenewalDate = candidate;
+        }
+      }
+
+      let newEndDate = current.end_date;
+      if (Object.prototype.hasOwnProperty.call(body, 'new_end_date')) {
+        if (body.new_end_date === null || body.new_end_date === '') {
+          newEndDate = null;
+        } else if (!isValidRetainerDate(body.new_end_date)) {
+          return res.status(400).json({
+            error: 'new_end_date must be a valid YYYY-MM-DD date'
+          });
+        } else {
+          newEndDate = body.new_end_date;
+        }
+      } else if (
+        current.end_date &&
+        current.renewal_date &&
+        current.end_date === current.renewal_date
+      ) {
+        newEndDate = newRenewalDate;
+      }
+
+      let newStatus = 'active';
+      if (Object.prototype.hasOwnProperty.call(body, 'new_status')) {
+        if (!retainerStatuses.has(body.new_status)) {
+          return res.status(400).json({ error: 'Invalid retainer status' });
+        }
+        newStatus = body.new_status;
+      }
+
+      let note = null;
+      if (body.note !== undefined && body.note !== null) {
+        if (typeof body.note !== 'string' || body.note.length > 2000) {
+          return res.status(400).json({ error: 'note must be a string of at most 2000 characters' });
+        }
+        note = body.note.trim() || null;
+      }
+
+      const result = await pool.query(
+        `UPDATE retainers
+         SET fee_amount = $1,
+             renewal_date = $2,
+             end_date = $3,
+             status = $4,
+             updated_at = NOW()
+         WHERE retainer_id = $5
+         RETURNING
+           retainer_id,
+           client_id,
+           retainer_name,
+           fee_amount,
+           currency,
+           billing_frequency,
+           start_date::text AS start_date,
+           end_date::text AS end_date,
+           status,
+           notes,
+           plan_name,
+           service_scope,
+           renewal_date::text AS renewal_date,
+           auto_renew,
+           payment_terms,
+           account_manager,
+           archived_at,
+           created_at,
+           updated_at`,
+        [newFee, newRenewalDate, newEndDate, newStatus, req.params.id]
+      );
+
+      const retainer = result.rows[0];
+
+      await insertRetainerHistory(retainer.retainer_id, {
+        event_type: 'renewed',
+        old_fee_amount: current.fee_amount,
+        new_fee_amount: retainer.fee_amount,
+        old_end_date: current.end_date,
+        new_end_date: retainer.end_date,
+        old_renewal_date: current.renewal_date,
+        new_renewal_date: retainer.renewal_date,
+        old_status: current.status,
+        new_status: retainer.status,
+        note,
+        performed_by: req.user.user_id
+      });
+
+      await writeAudit({
+        actorUserId: req.user.user_id,
+        action: 'retainer_renewed',
+        entityType: 'retainer',
+        entityId: String(retainer.retainer_id),
+        details: {
+          retainer_name: retainer.retainer_name,
+          old_fee_amount: current.fee_amount,
+          new_fee_amount: retainer.fee_amount,
+          old_renewal_date: current.renewal_date,
+          new_renewal_date: retainer.renewal_date
+        },
+        ipAddress: getClientIp(req),
+        requestId: req.requestId
+      });
+
+      return res.json({ message: 'Retainer renewed successfully', retainer });
+    } catch (error) {
+      return next(error);
+    }
+  }
+);
+
+// Retainer renewal / change history.
+app.get(
+  '/api/retainers/:id/history',
+  requireDatabase,
+  requireAuth,
+  requirePermission('retainers.view'),
+  async (req, res, next) => {
+    try {
+      if (!isValidRetainerId(req.params.id)) {
+        return res.status(400).json({ error: 'Invalid retainer ID' });
+      }
+
+      const exists = await pool.query(
+        'SELECT 1 FROM retainers WHERE retainer_id = $1',
+        [req.params.id]
+      );
+
+      if (exists.rowCount === 0) {
+        return res.status(404).json({ error: 'Retainer not found' });
+      }
+
+      const result = await pool.query(
+        `SELECT h.history_id, h.retainer_id, h.event_type,
+                h.old_fee_amount, h.new_fee_amount,
+                h.old_start_date::text AS old_start_date,
+                h.new_start_date::text AS new_start_date,
+                h.old_end_date::text AS old_end_date,
+                h.new_end_date::text AS new_end_date,
+                h.old_renewal_date::text AS old_renewal_date,
+                h.new_renewal_date::text AS new_renewal_date,
+                h.old_status, h.new_status, h.note,
+                h.performed_by, u.full_name AS performed_by_name,
+                h.created_at
+         FROM retainer_history h
+         LEFT JOIN app_users u ON u.user_id = h.performed_by
+         WHERE h.retainer_id = $1
+         ORDER BY h.created_at DESC, h.history_id DESC
+         LIMIT 100`,
+        [req.params.id]
+      );
+
+      return res.json({ history: result.rows });
     } catch (error) {
       return next(error);
     }

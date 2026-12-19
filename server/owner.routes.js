@@ -1,3 +1,5 @@
+import { encryptCredential, decryptCredential } from './credential-crypto.js';
+
 const PROVIDERS = new Set([
   'workindia',
   'whatsapp',
@@ -16,6 +18,287 @@ const LEAD_STATUSES = new Set(['new', 'contacted', 'qualified', 'converted', 'lo
 const SHEET_STATUSES = new Set(['active', 'paused', 'error']);
 const SYNC_FREQUENCIES = new Set(['manual', 'hourly', 'daily', 'weekly']);
 const TARGET_ENTITIES = new Set(['candidates', 'employees', 'clients', 'leads']);
+
+// Tools & Subscriptions (owner-only, Type A company tool spend)
+const TOOL_CATEGORIES = new Set([
+  'Design', 'AI', 'Hosting', 'Domain', 'Marketing', 'HR', 'Communication', 'Other'
+]);
+const TOOL_STATUSES = new Set(['active', 'trial', 'paused', 'expired', 'cancelled']);
+const TOOL_BILLING_CYCLES = new Set([
+  'monthly', 'quarterly', 'half_yearly', 'yearly', 'one_time'
+]);
+const TOOL_USAGE_STATUSES = new Set(['active', 'rarely', 'unused']);
+const TOOL_REMINDER_CHANNELS = new Set(['in_app', 'email', 'whatsapp']);
+const TOOL_DATE_FIELDS = [
+  'start_date', 'next_renewal_date', 'password_last_changed', 'last_used_date'
+];
+const TOOL_BOOL_FIELDS = [
+  'auto_renew', 'auto_renew_confirmed', 'two_factor_enabled'
+];
+const TOOL_TEXT_LIMITS = {
+  name: 180,
+  vendor: 180,
+  plan_name: 180,
+  login_id: 255,
+  login_url: 2000,
+  account_email: 254,
+  recovery_phone: 40,
+  recovery_code_location: 255,
+  renewal_owner: 150,
+  cancellation_notes: 4000,
+  cancellation_steps: 4000,
+  team: 150,
+  purpose: 500,
+  cancel_decision_note: 2000,
+  cheaper_alternative: 300,
+  notes: 4000
+};
+const TOOL_FIELDS = [
+  'name', 'category', 'vendor', 'plan_name', 'status', 'start_date',
+  'next_renewal_date', 'billing_cycle', 'amount', 'currency', 'auto_renew',
+  'auto_renew_confirmed', 'login_id', 'password', 'login_url', 'account_email',
+  'recovery_phone', 'two_factor_enabled', 'recovery_code_location',
+  'password_last_changed', 'reminder_days', 'reminder_channels', 'renewal_owner',
+  'cancellation_notes', 'cancellation_steps', 'team', 'seats', 'last_used_date',
+  'usage_status', 'purpose', 'cancel_decision_note', 'cheaper_alternative', 'notes'
+];
+
+const isValidIsoDate = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+};
+
+const addBillingCycle = (dateStr, cycle, today = new Date()) => {
+  if (cycle === 'one_time') return dateStr || null;
+  const base = dateStr && isValidIsoDate(dateStr)
+    ? new Date(`${dateStr}T00:00:00.000Z`)
+    : new Date(`${today.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const next = new Date(base.getTime());
+  if (cycle === 'quarterly') next.setUTCMonth(next.getUTCMonth() + 3);
+  else if (cycle === 'half_yearly') next.setUTCMonth(next.getUTCMonth() + 6);
+  else if (cycle === 'yearly') next.setUTCFullYear(next.getUTCFullYear() + 1);
+  else next.setUTCMonth(next.getUTCMonth() + 1);
+  return next.toISOString().slice(0, 10);
+};
+
+const toolMonthlyEquivalent = (amount, cycle) => {
+  const value = Number(amount) || 0;
+  if (cycle === 'quarterly') return value / 3;
+  if (cycle === 'half_yearly') return value / 6;
+  if (cycle === 'yearly') return value / 12;
+  if (cycle === 'one_time') return 0;
+  return value;
+};
+
+const validateToolBody = (body, partial = false) => {
+  const unsupported = unsupportedFields(body, TOOL_FIELDS);
+  if (unsupported) return { error: unsupported };
+
+  const supplied = Object.keys(body);
+  if (partial && supplied.length === 0) {
+    return { error: 'Provide at least one field to update.' };
+  }
+
+  const value = {};
+
+  for (const field of supplied) {
+    const raw = body[field];
+
+    if (field === 'name') {
+      const text = cleanText(raw, TOOL_TEXT_LIMITS.name);
+      if (!text) return { error: 'Tool name is required.' };
+      value.name = text;
+    } else if (field === 'category') {
+      const category = cleanText(raw, 40);
+      if (!TOOL_CATEGORIES.has(category)) return { error: 'Invalid category.' };
+      value.category = category;
+    } else if (field === 'status') {
+      if (!TOOL_STATUSES.has(raw)) return { error: 'Invalid status.' };
+      value.status = raw;
+    } else if (field === 'billing_cycle') {
+      if (!TOOL_BILLING_CYCLES.has(raw)) return { error: 'Invalid billing cycle.' };
+      value.billing_cycle = raw;
+    } else if (field === 'usage_status') {
+      if (!TOOL_USAGE_STATUSES.has(raw)) return { error: 'Invalid usage status.' };
+      value.usage_status = raw;
+    } else if (field === 'currency') {
+      if (typeof raw !== 'string' || !/^[A-Za-z]{3}$/.test(raw)) {
+        return { error: 'Currency must be a three-letter code.' };
+      }
+      value.currency = raw.toUpperCase();
+    } else if (field === 'amount') {
+      const amount = cleanNumber(raw);
+      if (amount === null || amount < 0) {
+        return { error: 'Amount must be a non-negative number.' };
+      }
+      value.amount = amount;
+    } else if (field === 'seats') {
+      if (raw === null || raw === undefined || raw === '') {
+        value.seats = null;
+      } else {
+        const seats = cleanNumber(raw);
+        if (!Number.isInteger(seats) || seats < 0) {
+          return { error: 'Seats must be a non-negative whole number.' };
+        }
+        value.seats = seats;
+      }
+    } else if (field === 'reminder_days') {
+      const days = Number(raw);
+      if (![3, 5, 7].includes(days)) {
+        return { error: 'Reminder lead time must be 3, 5 or 7 days.' };
+      }
+      value.reminder_days = days;
+    } else if (field === 'reminder_channels') {
+      if (!Array.isArray(raw)) {
+        return { error: 'reminder_channels must be an array.' };
+      }
+      const channels = [...new Set(raw.map((item) => String(item)))];
+      if (!channels.length || channels.some((item) => !TOOL_REMINDER_CHANNELS.has(item))) {
+        return { error: 'Invalid reminder channel.' };
+      }
+      value.reminder_channels = channels;
+    } else if (field === 'password') {
+      if (raw === null) {
+        if (partial) value.password_encrypted = null;
+      } else if (raw !== undefined && raw !== '') {
+        if (typeof raw !== 'string' || raw.length > 1000) {
+          return { error: 'Password must be text up to 1000 characters.' };
+        }
+        if (raw.trim()) value.password_encrypted = encryptCredential(raw);
+      }
+    } else if (TOOL_DATE_FIELDS.includes(field)) {
+      if (raw === null || raw === undefined || raw === '') {
+        value[field] = null;
+      } else if (!isValidIsoDate(String(raw))) {
+        return { error: `${field} must be a valid YYYY-MM-DD date.` };
+      } else {
+        value[field] = String(raw);
+      }
+    } else if (TOOL_BOOL_FIELDS.includes(field)) {
+      if (typeof raw !== 'boolean') {
+        return { error: `${field} must be true or false.` };
+      }
+      value[field] = raw;
+    } else if (TOOL_TEXT_LIMITS[field]) {
+      if (raw === null || raw === undefined) {
+        value[field] = null;
+      } else if (typeof raw !== 'string') {
+        return { error: `${field} must be text.` };
+      } else {
+        value[field] = cleanText(raw, TOOL_TEXT_LIMITS[field]);
+      }
+    }
+  }
+
+  if (!partial && !value.name) {
+    return { error: 'Tool name is required.' };
+  }
+
+  return { value };
+};
+
+const TOOL_PUBLIC_SELECT = `
+  SELECT t.tool_id, t.name, t.category, t.vendor, t.plan_name, t.status,
+         t.start_date::text AS start_date,
+         t.next_renewal_date::text AS next_renewal_date,
+         t.billing_cycle, t.amount, t.currency, t.auto_renew, t.auto_renew_confirmed,
+         t.login_id, t.login_url, t.account_email, t.recovery_phone,
+         t.two_factor_enabled, t.recovery_code_location,
+         t.password_last_changed::text AS password_last_changed,
+         (t.password_encrypted IS NOT NULL) AS has_password,
+         t.reminder_days, t.reminder_channels, t.renewal_owner,
+         t.cancellation_notes, t.cancellation_steps,
+         t.team, t.seats, t.last_used_date::text AS last_used_date,
+         t.usage_status, t.purpose, t.cancel_decision_note, t.cheaper_alternative,
+         t.notes, t.archived_at, t.created_at, t.updated_at,
+         COALESCE((
+           SELECT json_agg(json_build_object(
+             'access_id', a.access_id,
+             'employee_id', a.employee_id,
+             'person_name', a.person_name,
+             'person_email', a.person_email,
+             'role_or_team', a.role_or_team
+           ) ORDER BY a.created_at)
+           FROM owner_tool_subscription_access a
+           WHERE a.tool_id = t.tool_id
+         ), '[]'::json) AS access_users
+  FROM owner_tool_subscriptions t`;
+
+const summarizeTools = (records) => {
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const today = new Date(`${todayStr}T00:00:00.000Z`);
+  const active = records.filter((row) => !row.archived_at);
+  const billable = active.filter((row) => ['active', 'trial'].includes(row.status));
+
+  const daysUntil = (dateStr) => {
+    if (!dateStr) return null;
+    const date = new Date(`${String(dateStr).slice(0, 10)}T00:00:00.000Z`);
+    return Math.ceil((date.getTime() - today.getTime()) / 86400000);
+  };
+
+  let monthlySpend = 0;
+  let unusedSpend = 0;
+  const categoryMap = new Map();
+
+  for (const row of billable) {
+    const monthly = toolMonthlyEquivalent(row.amount, row.billing_cycle);
+    monthlySpend += monthly;
+    if (['rarely', 'unused'].includes(row.usage_status)) unusedSpend += monthly;
+
+    const current = categoryMap.get(row.category) || {
+      category: row.category, count: 0, monthly: 0, yearly: 0
+    };
+    current.count += 1;
+    current.monthly += monthly;
+    current.yearly += monthly * 12;
+    categoryMap.set(row.category, current);
+  }
+
+  const dueIn = (limit) => active.filter((row) => {
+    if (!['active', 'trial', 'paused'].includes(row.status)) return false;
+    const days = daysUntil(row.next_renewal_date);
+    return days !== null && days >= 0 && days <= limit;
+  }).length;
+
+  const overdueOrExpired = active.filter((row) => {
+    if (row.status === 'expired') return true;
+    if (!['active', 'trial'].includes(row.status)) return false;
+    const days = daysUntil(row.next_renewal_date);
+    return days !== null && days < 0;
+  });
+
+  const trialEndingSoon = active.filter((row) => {
+    if (row.status !== 'trial') return false;
+    const days = daysUntil(row.next_renewal_date);
+    const lead = Number(row.reminder_days) || 7;
+    return days !== null && days >= 0 && days <= Math.max(lead, 7);
+  });
+
+  return {
+    totalCount: active.length,
+    activeCount: active.filter((row) => row.status === 'active').length,
+    trialCount: active.filter((row) => row.status === 'trial').length,
+    pausedCount: active.filter((row) => row.status === 'paused').length,
+    archivedCount: records.length - active.length,
+    monthlySpend,
+    yearlySpend: monthlySpend * 12,
+    unusedSpend,
+    unusedCount: billable.filter((row) => ['rarely', 'unused'].includes(row.usage_status)).length,
+    seatsTotal: active.reduce((sum, row) => sum + (Number(row.seats) || 0), 0),
+    dueIn30: dueIn(30),
+    dueIn60: dueIn(60),
+    dueIn90: dueIn(90),
+    expiredCount: overdueOrExpired.length,
+    overdueOrExpiredIds: overdueOrExpired.map((row) => row.tool_id),
+    trialEndingSoonCount: trialEndingSoon.length,
+    trialEndingSoonIds: trialEndingSoon.map((row) => row.tool_id),
+    renewalUnconfirmedCount: active.filter(
+      (row) => ['active', 'trial'].includes(row.status) && !row.auto_renew_confirmed
+    ).length,
+    categoryBreakdown: [...categoryMap.values()].sort((a, b) => b.monthly - a.monthly)
+  };
+};
 
 const cleanText = (value, maxLength) => {
   if (value === null || value === undefined) return null;
@@ -1168,5 +1451,680 @@ export function registerOwnerConsoleRoutes({
       console.error('Sheet sync history failed:', error.message);
       return res.status(500).json({ error: 'Unable to load sync history.' });
     }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Tools & Subscriptions tracker (owner-only, company-paid tools)
+  // ---------------------------------------------------------------------------
+
+  const toolDefaults = {
+    category: 'Other',
+    vendor: null,
+    plan_name: null,
+    status: 'active',
+    start_date: null,
+    next_renewal_date: null,
+    billing_cycle: 'monthly',
+    amount: 0,
+    currency: 'INR',
+    auto_renew: true,
+    auto_renew_confirmed: false,
+    login_id: null,
+    password_encrypted: null,
+    login_url: null,
+    account_email: null,
+    recovery_phone: null,
+    two_factor_enabled: false,
+    recovery_code_location: null,
+    password_last_changed: null,
+    reminder_days: 7,
+    reminder_channels: ['in_app'],
+    renewal_owner: null,
+    cancellation_notes: null,
+    cancellation_steps: null,
+    team: null,
+    seats: null,
+    last_used_date: null,
+    usage_status: 'active',
+    purpose: null,
+    cancel_decision_note: null,
+    cheaper_alternative: null,
+    notes: null
+  };
+
+  const toolColumns = [
+    'name', 'category', 'vendor', 'plan_name', 'status', 'start_date',
+    'next_renewal_date', 'billing_cycle', 'amount', 'currency', 'auto_renew',
+    'auto_renew_confirmed', 'login_id', 'password_encrypted', 'login_url',
+    'account_email', 'recovery_phone', 'two_factor_enabled',
+    'recovery_code_location', 'password_last_changed', 'reminder_days',
+    'reminder_channels', 'renewal_owner', 'cancellation_notes',
+    'cancellation_steps', 'team', 'seats', 'last_used_date', 'usage_status',
+    'purpose', 'cancel_decision_note', 'cheaper_alternative', 'notes'
+  ];
+
+  const getTool = async (id) => {
+    const result = await pool.query(
+      `${TOOL_PUBLIC_SELECT} WHERE t.tool_id = $1`,
+      [id]
+    );
+    return result.rows[0] || null;
+  };
+
+  const insertTool = async (value, userId) => {
+    const params = toolColumns.map((column) =>
+      has(value, column) ? value[column] : toolDefaults[column]
+    );
+    const columns = [...toolColumns, 'created_by'];
+    params.push(userId);
+    const placeholders = columns.map((_, index) => `$${index + 1}`);
+    const inserted = await pool.query(
+      `INSERT INTO owner_tool_subscriptions (${columns.join(', ')})
+       VALUES (${placeholders.join(', ')})
+       RETURNING tool_id`,
+      params
+    );
+    return getTool(inserted.rows[0].tool_id);
+  };
+
+  const updateToolColumns = async (id, value) => {
+    const fields = Object.keys(value);
+    const params = fields.map((field) => value[field]);
+    const assignments = fields.map((field, index) => `${field} = $${index + 1}`);
+    assignments.push('updated_at = NOW()');
+    params.push(id);
+    await pool.query(
+      `UPDATE owner_tool_subscriptions
+       SET ${assignments.join(', ')}
+       WHERE tool_id = $${params.length}`,
+      params
+    );
+    return getTool(id);
+  };
+
+  const addToolHistory = async (toolId, eventType, oldRow, newRow, note, userId) => {
+    await pool.query(
+      `INSERT INTO owner_tool_renewal_history
+         (tool_id, event_type, old_amount, new_amount, old_renewal_date,
+          new_renewal_date, old_status, new_status, note, performed_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        toolId,
+        eventType,
+        oldRow?.amount !== undefined && oldRow?.amount !== null ? Number(oldRow.amount) : null,
+        newRow?.amount !== undefined && newRow?.amount !== null ? Number(newRow.amount) : null,
+        oldRow?.next_renewal_date ? String(oldRow.next_renewal_date).slice(0, 10) : null,
+        newRow?.next_renewal_date ? String(newRow.next_renewal_date).slice(0, 10) : null,
+        oldRow?.status || null,
+        newRow?.status || null,
+        note || null,
+        userId
+      ]
+    );
+  };
+
+  const toolHistoryEntry = (oldRow, newRow) => {
+    const amountChanged = Number(oldRow?.amount || 0) !== Number(newRow?.amount || 0);
+    const dateChanged =
+      (oldRow?.next_renewal_date || null) !== (newRow?.next_renewal_date || null);
+    const statusChanged = (oldRow?.status || null) !== (newRow?.status || null);
+    if (!amountChanged && !dateChanged && !statusChanged) return null;
+    if (statusChanged && newRow?.status === 'cancelled') return 'cancelled';
+    if (statusChanged && newRow?.status === 'expired') return 'expired';
+    if (statusChanged) return 'status_changed';
+    return 'updated';
+  };
+
+  app.get('/api/owner/tool-subscriptions/employees', ...owner, async (req, res) => {
+    try {
+      const result = await pool.query(
+        `SELECT employee_id, full_name, work_email, job_title,
+                employment_status
+         FROM employees
+         ORDER BY full_name ASC
+         LIMIT 500`
+      );
+      return res.json({ employees: result.rows });
+    } catch (error) {
+      console.error('Tool employees lookup failed:', error.message);
+      return res.status(500).json({ error: 'Unable to load employees.' });
+    }
+  });
+
+  app.get('/api/owner/tool-subscriptions', ...owner, async (req, res) => {
+    try {
+      const includeArchived = ['1', 'true'].includes(String(req.query.includeArchived || ''));
+      const result = await pool.query(
+        `${TOOL_PUBLIC_SELECT}
+         ${includeArchived ? '' : 'WHERE t.archived_at IS NULL'}
+         ORDER BY
+           CASE t.status
+             WHEN 'active' THEN 0
+             WHEN 'trial' THEN 1
+             WHEN 'paused' THEN 2
+             WHEN 'expired' THEN 3
+             ELSE 4
+           END,
+           t.next_renewal_date NULLS LAST,
+           t.name ASC`
+      );
+      const records = result.rows;
+      return res.json({ records, summary: summarizeTools(records) });
+    } catch (error) {
+      console.error('Tool subscriptions load failed:', error.message);
+      return res.status(500).json({ error: 'Unable to load tool subscriptions.' });
+    }
+  });
+
+  app.post('/api/owner/tool-subscriptions', ...owner, async (req, res) => {
+    const validation = validateToolBody(req.body ?? {}, false);
+    if (validation.error) return res.status(400).json({ error: validation.error });
+
+    try {
+      const record = await insertTool(validation.value, req.user.user_id);
+      await addToolHistory(
+        record.tool_id,
+        'created',
+        null,
+        record,
+        cleanText(validation.value.notes, 4000) || null,
+        req.user.user_id
+      );
+      return res.status(201).json({ record });
+    } catch (error) {
+      console.error('Tool subscription create failed:', error.message);
+      return res.status(500).json({ error: 'Unable to create tool subscription.' });
+    }
+  });
+
+  app.patch('/api/owner/tool-subscriptions/:id', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    const validation = validateToolBody(req.body ?? {}, true);
+    if (validation.error) return res.status(400).json({ error: validation.error });
+    if (!Object.keys(validation.value).length) {
+      return res.status(400).json({ error: 'Nothing to update.' });
+    }
+
+    try {
+      const existing = await getTool(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Tool subscription not found.' });
+      if (existing.archived_at) {
+        return res.status(400).json({ error: 'Restore the archived tool before editing it.' });
+      }
+
+      const updated = await updateToolColumns(req.params.id, validation.value);
+      const eventType = toolHistoryEntry(existing, updated);
+      if (eventType) {
+        await addToolHistory(
+          req.params.id,
+          eventType,
+          existing,
+          updated,
+          cleanText(req.body?.notes, 4000) || null,
+          req.user.user_id
+        );
+      }
+      return res.json({ record: updated });
+    } catch (error) {
+      console.error('Tool subscription update failed:', error.message);
+      return res.status(500).json({ error: 'Unable to update tool subscription.' });
+    }
+  });
+
+  // Archive instead of delete.
+  app.delete('/api/owner/tool-subscriptions/:id', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    try {
+      const existing = await getTool(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Tool subscription not found.' });
+      if (existing.archived_at) {
+        return res.json({ archived: true, record: existing });
+      }
+
+      const updated = await updateToolColumns(req.params.id, {
+        archived_at: new Date().toISOString(),
+        archived_by: req.user.user_id
+      });
+      await addToolHistory(
+        req.params.id,
+        'archived',
+        existing,
+        existing,
+        null,
+        req.user.user_id
+      );
+      return res.json({ archived: true, record: updated });
+    } catch (error) {
+      console.error('Tool subscription archive failed:', error.message);
+      return res.status(500).json({ error: 'Unable to archive tool subscription.' });
+    }
+  });
+
+  app.post('/api/owner/tool-subscriptions/:id/restore', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    try {
+      const existing = await getTool(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Tool subscription not found.' });
+      if (!existing.archived_at) return res.json({ record: existing });
+
+      const updated = await updateToolColumns(req.params.id, {
+        archived_at: null,
+        archived_by: null
+      });
+      await addToolHistory(
+        req.params.id,
+        'restored',
+        existing,
+        existing,
+        null,
+        req.user.user_id
+      );
+      return res.json({ record: updated });
+    } catch (error) {
+      console.error('Tool subscription restore failed:', error.message);
+      return res.status(500).json({ error: 'Unable to restore tool subscription.' });
+    }
+  });
+
+  // Password reveal/copy. Owner-only guard already protects this route; every
+  // reveal/copy is written to the credential audit table. Passwords are never
+  // returned by list, history, import or export endpoints.
+  app.post('/api/owner/tool-subscriptions/:id/credentials/reveal', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    const action = req.body?.action === undefined ? 'reveal' : req.body.action;
+    if (!['reveal', 'copy'].includes(action)) {
+      return res.status(400).json({ error: 'Action must be reveal or copy.' });
+    }
+
+    try {
+      const result = await pool.query(
+        `SELECT name, password_encrypted
+         FROM owner_tool_subscriptions
+         WHERE tool_id = $1`,
+        [req.params.id]
+      );
+      if (!result.rowCount) {
+        return res.status(404).json({ error: 'Tool subscription not found.' });
+      }
+
+      const row = result.rows[0];
+      if (!row.password_encrypted) {
+        return res.status(400).json({ error: 'No password is stored for this tool.' });
+      }
+
+      let password;
+      try {
+        password = decryptCredential(row.password_encrypted);
+      } catch (error) {
+        console.error('Tool credential decrypt failed:', error.message);
+        return res.status(500).json({
+          error: 'Unable to decrypt the stored password. Check the OWNER_CREDENTIALS_KEY setting.'
+        });
+      }
+
+      const actorName =
+        cleanText(req.user?.full_name, 180) ||
+        cleanText(req.user?.email, 180) ||
+        'Owner';
+
+      await pool.query(
+        `INSERT INTO owner_tool_credential_audit
+           (tool_id, actor_user_id, actor_name, action, ip_address)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          req.params.id,
+          req.user.user_id,
+          actorName,
+          action,
+          cleanText(req.ip, 100)
+        ]
+      );
+
+      res.set('Cache-Control', 'no-store');
+      return res.json({
+        password,
+        action,
+        tool_id: Number(req.params.id),
+        tool_name: row.name
+      });
+    } catch (error) {
+      console.error('Tool credential reveal failed:', error.message);
+      return res.status(500).json({ error: 'Unable to reveal stored password.' });
+    }
+  });
+
+  app.post('/api/owner/tool-subscriptions/:id/renew', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    const body = req.body ?? {};
+    const unsupported = unsupportedFields(body, [
+      'new_amount', 'new_renewal_date', 'note', 'auto_renew_confirmed'
+    ]);
+    if (unsupported) return res.status(400).json({ error: unsupported });
+
+    let newAmount = null;
+    if (has(body, 'new_amount') && body.new_amount !== null && body.new_amount !== '') {
+      newAmount = cleanNumber(body.new_amount);
+      if (newAmount === null || newAmount < 0) {
+        return res.status(400).json({ error: 'Renewal amount must be a non-negative number.' });
+      }
+    }
+
+    if (
+      has(body, 'new_renewal_date') &&
+      body.new_renewal_date !== null &&
+      body.new_renewal_date !== '' &&
+      !isValidIsoDate(String(body.new_renewal_date))
+    ) {
+      return res.status(400).json({ error: 'new_renewal_date must be a valid YYYY-MM-DD date.' });
+    }
+
+    try {
+      const existing = await getTool(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Tool subscription not found.' });
+      if (existing.archived_at) {
+        return res.status(400).json({ error: 'Restore the archived tool before renewing it.' });
+      }
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      let nextDate = body.new_renewal_date ? String(body.new_renewal_date) : null;
+
+      if (!nextDate) {
+        let candidate = addBillingCycle(
+          existing.next_renewal_date || todayStr,
+          existing.billing_cycle
+        );
+        let guard = 0;
+        while (candidate && candidate < todayStr && guard < 24) {
+          candidate = addBillingCycle(candidate, existing.billing_cycle);
+          guard += 1;
+        }
+        nextDate = candidate || null;
+      }
+
+      const updated = await updateToolColumns(req.params.id, {
+        amount: newAmount !== null ? newAmount : Number(existing.amount || 0),
+        next_renewal_date: nextDate,
+        status: 'active',
+        auto_renew_confirmed: has(body, 'auto_renew_confirmed')
+          ? Boolean(body.auto_renew_confirmed)
+          : true
+      });
+
+      await addToolHistory(
+        req.params.id,
+        'renewed',
+        existing,
+        updated,
+        cleanText(body.note, 2000) || null,
+        req.user.user_id
+      );
+
+      return res.json({ record: updated });
+    } catch (error) {
+      console.error('Tool subscription renew failed:', error.message);
+      return res.status(500).json({ error: 'Unable to renew tool subscription.' });
+    }
+  });
+
+  app.post('/api/owner/tool-subscriptions/:id/cancel', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    const body = req.body ?? {};
+    const unsupported = unsupportedFields(body, [
+      'note', 'cancellation_notes', 'cancellation_steps',
+      'cancel_decision_note', 'archive'
+    ]);
+    if (unsupported) return res.status(400).json({ error: unsupported });
+    if (has(body, 'archive') && typeof body.archive !== 'boolean') {
+      return res.status(400).json({ error: 'archive must be true or false.' });
+    }
+
+    try {
+      const existing = await getTool(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Tool subscription not found.' });
+      if (existing.archived_at) {
+        return res.status(400).json({ error: 'Tool subscription is already archived.' });
+      }
+
+      const note = cleanText(body.note, 4000);
+      const cancellationNotes = has(body, 'cancellation_notes')
+        ? cleanText(body.cancellation_notes, 4000)
+        : (note || existing.cancellation_notes);
+      const cancellationSteps = has(body, 'cancellation_steps')
+        ? cleanText(body.cancellation_steps, 4000)
+        : existing.cancellation_steps;
+      const cancelDecisionNote = has(body, 'cancel_decision_note')
+        ? cleanText(body.cancel_decision_note, 2000)
+        : existing.cancel_decision_note;
+
+      const updates = {
+        status: 'cancelled',
+        auto_renew: false,
+        cancellation_notes: cancellationNotes,
+        cancellation_steps: cancellationSteps,
+        cancel_decision_note: cancelDecisionNote
+      };
+      if (body.archive === true) {
+        updates.archived_at = new Date().toISOString();
+        updates.archived_by = req.user.user_id;
+      }
+
+      const updated = await updateToolColumns(req.params.id, updates);
+      await addToolHistory(
+        req.params.id,
+        'cancelled',
+        existing,
+        updated,
+        note,
+        req.user.user_id
+      );
+
+      return res.json({ record: updated });
+    } catch (error) {
+      console.error('Tool subscription cancel failed:', error.message);
+      return res.status(500).json({ error: 'Unable to cancel tool subscription.' });
+    }
+  });
+
+  app.get('/api/owner/tool-subscriptions/:id/history', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    try {
+      const existing = await getTool(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Tool subscription not found.' });
+
+      const [history, audit] = await Promise.all([
+        pool.query(
+          `SELECT h.history_id, h.event_type, h.old_amount, h.new_amount,
+                  h.old_renewal_date::text AS old_renewal_date,
+                  h.new_renewal_date::text AS new_renewal_date,
+                  h.old_status, h.new_status, h.note, h.created_at,
+                  u.full_name AS performed_by_name
+           FROM owner_tool_renewal_history h
+           LEFT JOIN app_users u ON u.user_id = h.performed_by
+           WHERE h.tool_id = $1
+           ORDER BY h.created_at DESC, h.history_id DESC
+           LIMIT 100`,
+          [req.params.id]
+        ),
+        pool.query(
+          `SELECT audit_id, action, actor_name, ip_address, created_at
+           FROM owner_tool_credential_audit
+           WHERE tool_id = $1
+           ORDER BY created_at DESC, audit_id DESC
+           LIMIT 100`,
+          [req.params.id]
+        )
+      ]);
+
+      return res.json({
+        history: history.rows,
+        credentialAudit: audit.rows
+      });
+    } catch (error) {
+      console.error('Tool subscription history failed:', error.message);
+      return res.status(500).json({ error: 'Unable to load tool history.' });
+    }
+  });
+
+  app.post('/api/owner/tool-subscriptions/:id/access', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid tool ID.' });
+    }
+
+    const body = req.body ?? {};
+    const unsupported = unsupportedFields(body, [
+      'employee_id', 'person_name', 'person_email', 'role_or_team'
+    ]);
+    if (unsupported) return res.status(400).json({ error: unsupported });
+
+    try {
+      const existing = await getTool(req.params.id);
+      if (!existing) return res.status(404).json({ error: 'Tool subscription not found.' });
+
+      let employee = null;
+      let employeeId = null;
+
+      if (body.employee_id !== undefined && body.employee_id !== null && body.employee_id !== '') {
+        if (!isValidId(String(body.employee_id))) {
+          return res.status(400).json({ error: 'Invalid employee ID.' });
+        }
+        const employeeResult = await pool.query(
+          `SELECT employee_id, full_name, work_email, job_title
+           FROM employees
+           WHERE employee_id = $1`,
+          [String(body.employee_id)]
+        );
+        if (!employeeResult.rowCount) {
+          return res.status(404).json({ error: 'Employee not found.' });
+        }
+        employee = employeeResult.rows[0];
+        employeeId = employee.employee_id;
+      }
+
+      const personName = cleanText(body.person_name, 180) || cleanText(employee?.full_name, 180);
+      if (!personName) {
+        return res.status(400).json({ error: 'Select an employee or enter a person name.' });
+      }
+
+      const personEmail =
+        cleanText(body.person_email, 254) || cleanText(employee?.work_email, 254);
+      const roleOrTeam =
+        cleanText(body.role_or_team, 150) || cleanText(employee?.job_title, 150);
+
+      const inserted = await pool.query(
+        `INSERT INTO owner_tool_subscription_access
+           (tool_id, employee_id, person_name, person_email, role_or_team, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING access_id, employee_id, person_name, person_email, role_or_team, created_at`,
+        [req.params.id, employeeId, personName, personEmail, roleOrTeam, req.user.user_id]
+      );
+
+      const record = await getTool(req.params.id);
+      return res.status(201).json({ access: inserted.rows[0], record });
+    } catch (error) {
+      console.error('Tool access add failed:', error.message);
+      return res.status(500).json({ error: 'Unable to add tool access.' });
+    }
+  });
+
+  app.delete('/api/owner/tool-subscriptions/:id/access/:accessId', ...owner, async (req, res) => {
+    if (!isValidId(req.params.id) || !isValidId(req.params.accessId)) {
+      return res.status(400).json({ error: 'Invalid tool or access ID.' });
+    }
+
+    try {
+      const removed = await pool.query(
+        `DELETE FROM owner_tool_subscription_access
+         WHERE tool_id = $1 AND access_id = $2
+         RETURNING access_id`,
+        [req.params.id, req.params.accessId]
+      );
+      if (!removed.rowCount) {
+        return res.status(404).json({ error: 'Access entry not found.' });
+      }
+      const record = await getTool(req.params.id);
+      return res.json({ removed: true, record });
+    } catch (error) {
+      console.error('Tool access remove failed:', error.message);
+      return res.status(500).json({ error: 'Unable to remove tool access.' });
+    }
+  });
+
+  app.post('/api/owner/tool-subscriptions/import', ...owner, async (req, res) => {
+    const body = req.body ?? {};
+    const unsupported = unsupportedFields(body, ['records']);
+    if (unsupported) return res.status(400).json({ error: unsupported });
+    if (!Array.isArray(body.records)) {
+      return res.status(400).json({ error: 'records must be an array.' });
+    }
+    if (body.records.length > 500) {
+      return res.status(400).json({ error: 'Import at most 500 rows at a time.' });
+    }
+
+    const errors = [];
+    let created = 0;
+    let updated = 0;
+
+    for (let index = 0; index < body.records.length; index += 1) {
+      const row = body.records[index];
+      const validation = validateToolBody(row, false);
+      if (validation.error) {
+        errors.push({ row: index + 1, error: validation.error });
+        continue;
+      }
+
+      try {
+        const value = validation.value;
+        const existingResult = await pool.query(
+          `SELECT tool_id
+           FROM owner_tool_subscriptions
+           WHERE LOWER(name) = LOWER($1)
+             AND archived_at IS NULL
+           ORDER BY tool_id
+           LIMIT 1`,
+          [value.name]
+        );
+
+        if (existingResult.rowCount) {
+          const toolId = existingResult.rows[0].tool_id;
+          const existing = await getTool(toolId);
+          const updatedRow = await updateToolColumns(toolId, value);
+          const eventType = toolHistoryEntry(existing, updatedRow);
+          if (eventType) {
+            await addToolHistory(toolId, eventType, existing, updatedRow, 'CSV import', req.user.user_id);
+          }
+          updated += 1;
+        } else {
+          const record = await insertTool(value, req.user.user_id);
+          await addToolHistory(record.tool_id, 'created', null, record, 'CSV import', req.user.user_id);
+          created += 1;
+        }
+      } catch (error) {
+        console.error('Tool import row failed:', error.message);
+        errors.push({ row: index + 1, error: 'Unable to save this row.' });
+      }
+    }
+
+    return res.json({ created, updated, failed: errors.length, errors });
   });
 }

@@ -126,9 +126,15 @@ export async function deleteClient(token, id) {
 
 }
 
-export async function getRetainers(token) {
+export async function getRetainers(token, params = {}) {
 
-  return apiRequest('/api/retainers', { token });
+  const search = new URLSearchParams();
+
+  if (params.includeArchived) search.set('include_archived', '1');
+
+  const query = search.toString();
+
+  return apiRequest(`/api/retainers${query ? `?${query}` : ''}`, { token });
 
 }
 
@@ -748,6 +754,54 @@ export async function deleteInfluencer(token, id) {
 
 }
 
+export async function getInfluencerSummary(token) {
+
+  return apiRequest('/api/influencers/summary', { token });
+
+}
+
+export async function previewInfluencerImport(token, payload) {
+
+  return apiRequest('/api/influencers/import/preview', {
+
+    method: 'POST',
+
+    token,
+
+    body: JSON.stringify(payload),
+
+  });
+
+}
+
+export async function commitInfluencerImport(token, payload) {
+
+  return apiRequest('/api/influencers/import/commit', {
+
+    method: 'POST',
+
+    token,
+
+    body: JSON.stringify(payload),
+
+  });
+
+}
+
+export async function getInfluencerImportHistory(token, params = {}) {
+
+  const query = new URLSearchParams(params).toString();
+
+  return apiRequest(`/api/influencers/import/history${query ? `?${query}` : ''}`, { token });
+
+}
+
+export async function exportInfluencers(token) {
+
+  return apiRequest('/api/influencers/export', { token });
+
+}
+
 export async function getOwners(token) {
 
   return apiRequest('/api/owners', { token });
@@ -1170,4 +1224,116 @@ export async function getOwnerSheetLogs(token, id) {
 
 export async function getOwnerSheetSyncLogs(token) {
   return apiRequest('/api/owner/sheet-sync-logs', { token });
+}
+
+// Owner Console: Tools & Subscriptions
+export async function getOwnerToolSubscriptions(token, params = {}) {
+  const query = new URLSearchParams(params).toString();
+  return apiRequest(`/api/owner/tool-subscriptions${query ? `?${query}` : ''}`, { token });
+}
+
+export async function getOwnerToolEmployees(token) {
+  return apiRequest('/api/owner/tool-subscriptions/employees', { token });
+}
+
+export async function createOwnerToolSubscription(token, data) {
+  return apiRequest('/api/owner/tool-subscriptions', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateOwnerToolSubscription(token, id, data) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function archiveOwnerToolSubscription(token, id) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function restoreOwnerToolSubscription(token, id) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}/restore`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify({}),
+  });
+}
+
+export async function revealOwnerToolCredential(token, id, action = 'reveal') {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}/credentials/reveal`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ action }),
+  });
+}
+
+export async function renewOwnerToolSubscription(token, id, data) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}/renew`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function cancelOwnerToolSubscription(token, id, data) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}/cancel`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function getOwnerToolSubscriptionHistory(token, id) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}/history`, { token });
+}
+
+export async function addOwnerToolAccess(token, id, data) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}/access`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function removeOwnerToolAccess(token, id, accessId) {
+  return apiRequest(`/api/owner/tool-subscriptions/${id}/access/${accessId}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function importOwnerToolSubscriptions(token, records) {
+  return apiRequest('/api/owner/tool-subscriptions/import', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ records }),
+  });
+}
+
+// Client subscriptions / retainers
+export async function renewRetainer(token, id, data) {
+  return apiRequest(`/api/retainers/${id}/renew`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  });
+}
+
+export async function restoreRetainer(token, id) {
+  return apiRequest(`/api/retainers/${id}/restore`, {
+    method: 'POST',
+    token,
+  });
+}
+
+export async function getRetainerHistory(token, id) {
+  return apiRequest(`/api/retainers/${id}/history`, { token });
 }

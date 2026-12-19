@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Login from './components/Login';
+import { InfluencersModule } from './influencers.jsx';
 import {
   login as apiLogin,
   getProfile,
@@ -11,6 +12,9 @@ import {
   createRetainer,
   updateRetainer,
   deleteRetainer,
+  renewRetainer,
+  restoreRetainer,
+  getRetainerHistory,
   getEmployees,
   createEmployee,
   updateEmployee,
@@ -833,18 +837,35 @@ const [clientsError,setClientsError] = useState('');
 const [clientForm,setClientForm] = useState({client_name:'',company_name:'',contact_person:'',email:'',phone:'',industry:'',status:'prospect',notes:''});
  const [editingClientId, setEditingClientId] = useState(null);
  const [editingRetainerId, setEditingRetainerId] = useState(null);
+ const [showArchivedRetainers, setShowArchivedRetainers] = useState(false);
+ const [renewRetainerId, setRenewRetainerId] = useState(null);
+ const [renewRetainerForm, setRenewRetainerForm] = useState({
+   new_fee_amount: '',
+   new_renewal_date: '',
+   note: ''
+ });
+ const [retainerHistory, setRetainerHistory] = useState([]);
+ const [retainerHistoryLoading, setRetainerHistoryLoading] = useState(false);
 
-const [retainerForm, setRetainerForm] = useState({
+const makeEmptyRetainerForm = () => ({
   client_id: '',
   retainer_name: '',
+  plan_name: '',
+  service_scope: '',
   fee_amount: '',
   currency: 'INR',
   billing_frequency: 'monthly',
   start_date: '',
   end_date: '',
+  renewal_date: '',
+  auto_renew: false,
+  payment_terms: '',
+  account_manager: '',
   status: 'pending',
   notes: ''
 });
+
+const [retainerForm, setRetainerForm] = useState(makeEmptyRetainerForm);
 
 // Employee management state
 const [employeeRecords, setEmployeeRecords] = useState([]);
@@ -883,22 +904,6 @@ const [employeeForm, setEmployeeForm] = useState({
 const [influencerRecords, setInfluencerRecords] = useState([]);
 const [influencersLoading, setInfluencersLoading] = useState(false);
 const [influencersError, setInfluencersError] = useState('');
-const [editingInfluencerId, setEditingInfluencerId] = useState(null);
-
-const [influencerForm, setInfluencerForm] = useState({
-  full_name: '',
-  email: '',
-  contact_phone: '',
-  primary_platform: 'Instagram',
-  profile_url: '',
-  niche: '',
-  audience_size: '',
-  engagement_rate: '',
-  location: '',
-  status: 'prospect',
-  notes: ''
-});
-
 useEffect(() => {
   if (!authToken) return;
 
@@ -1013,7 +1018,10 @@ useEffect(() => {
       setRetainersError('');
 
       try {
-        const result = await getRetainers(authToken);
+        const result = await getRetainers(
+          authToken,
+          showArchivedRetainers ? { includeArchived: 1 } : {}
+        );
         if (!cancelled) {
           setRetainerRecords(result.retainers || []);
         }
@@ -1031,7 +1039,7 @@ useEffect(() => {
     return () => {
       cancelled = true;
     };
-  }, [authToken]);
+  }, [authToken, showArchivedRetainers]);
 
   
 useEffect(() => {
@@ -1267,14 +1275,17 @@ useEffect(() => {
  const filteredCandidates = useMemo(()=>candidateRecords.filter(c=>(candidateSource==='All sources'||c.source===candidateSource)&&(candidateStatus==='All statuses'||c.status===candidateStatus)&&`${c.name} ${c.role} ${c.skills} ${c.source} ${c.email} ${c.experience}`.toLowerCase().includes(query.toLowerCase())),[candidateRecords,candidateSource,candidateStatus,query]);
  const filteredClients = useMemo(()=>clientRecords.filter(c=>(clientFilter==="All clients"||c.status===clientFilter)&&`${c.client_name||""} ${c.company_name||""} ${c.contact_person||""} ${c.email||""} ${c.industry||""}`.toLowerCase().includes(query.toLowerCase())),[clientRecords,query,clientFilter]);
 const filteredProjects = projectRecords.filter(p=>`${p.project_name||""} ${p.client_name||""} ${p.description||""} ${p.status||""} ${p.priority||""}`.toLowerCase().includes(query.trim().toLowerCase()));
-const filteredRetainers = retainerRecords.filter(r=>`${r.client_name||""} ${r.retainer_name||""} ${r.fee_amount??""} ${r.currency||""} ${r.billing_frequency||""} ${r.status||""}`.toLowerCase().includes(query.trim().toLowerCase()));
+const filteredRetainers = retainerRecords.filter(r=>`${r.client_name||""} ${r.retainer_name||""} ${r.plan_name||""} ${r.service_scope||""} ${r.account_manager||""} ${r.payment_terms||""} ${r.renewal_date||""} ${r.fee_amount??""} ${r.currency||""} ${r.billing_frequency||""} ${r.status||""}`.toLowerCase().includes(query.trim().toLowerCase()));
  const toast = msg => {setNotice(msg); setTimeout(()=>setNotice(''),2600)};
  const refreshClients = async () => {
    const result = await getClients(authToken);
    setClientRecords(result.clients || []);
  };
  const refreshRetainers = async () => {
-   const result = await getRetainers(authToken);
+   const result = await getRetainers(
+     authToken,
+     showArchivedRetainers ? { includeArchived: 1 } : {}
+   );
    setRetainerRecords(result.retainers || []);
  };
 
@@ -1399,24 +1410,84 @@ const filteredRetainers = retainerRecords.filter(r=>`${r.client_name||""} ${r.re
    setRetainerForm({
      client_id: String(retainer.client_id || ''),
      retainer_name: retainer.retainer_name || '',
+     plan_name: retainer.plan_name || '',
+     service_scope: retainer.service_scope || '',
      fee_amount: retainer.fee_amount ?? '',
      currency: retainer.currency || 'INR',
      billing_frequency: retainer.billing_frequency || 'monthly',
      start_date: retainer.start_date ? String(retainer.start_date).slice(0, 10) : '',
      end_date: retainer.end_date ? String(retainer.end_date).slice(0, 10) : '',
+     renewal_date: retainer.renewal_date ? String(retainer.renewal_date).slice(0, 10) : '',
+     auto_renew: Boolean(retainer.auto_renew),
+     payment_terms: retainer.payment_terms || '',
+     account_manager: retainer.account_manager || '',
      status: retainer.status || 'pending',
      notes: retainer.notes || ''
    });
    setModal('Edit retainer');
  };
  const removeRetainer = async retainer => {
-   if (!window.confirm(`Delete retainer "${retainer.retainer_name || retainer.client_name}"? This action cannot be undone.`)) return;
+   if (!window.confirm(`Archive retainer "${retainer.retainer_name || retainer.client_name}"? It will be hidden from active records, but its renewal history is kept.`)) return;
    try {
      await deleteRetainer(authToken, retainer.retainer_id);
      await refreshRetainers();
-     toast('Retainer deleted successfully.');
+     toast('Retainer archived. History retained.');
    } catch (error) {
-     toast(error.message || 'Unable to delete retainer.');
+     toast(error.message || 'Unable to archive retainer.');
+   }
+ };
+ const restoreRetainerRecord = async retainer => {
+   try {
+     await restoreRetainer(authToken, retainer.retainer_id);
+     await refreshRetainers();
+     toast('Retainer restored from archive.');
+   } catch (error) {
+     toast(error.message || 'Unable to restore retainer.');
+   }
+ };
+ const loadRetainerHistory = async retainerId => {
+   setRetainerHistoryLoading(true);
+   try {
+     const result = await getRetainerHistory(authToken, retainerId);
+     setRetainerHistory(result.history || []);
+   } catch (error) {
+     setRetainerHistory([]);
+     toast(error.message || 'Unable to load retainer history.');
+   } finally {
+     setRetainerHistoryLoading(false);
+   }
+ };
+ const openRenewRetainer = retainer => {
+   setRenewRetainerId(retainer.retainer_id);
+   setRenewRetainerForm({
+     new_fee_amount: retainer.fee_amount ?? '',
+     new_renewal_date: retainer.renewal_date
+       ? String(retainer.renewal_date).slice(0, 10)
+       : '',
+     note: ''
+   });
+   setRetainerHistory([]);
+   setModal('Renew retainer');
+   loadRetainerHistory(retainer.retainer_id);
+ };
+ const submitRenewRetainer = async () => {
+   if (!renewRetainerId) return;
+   try {
+     const payload = {
+       note: renewRetainerForm.note.trim() || null
+     };
+     if (renewRetainerForm.new_fee_amount !== '' && renewRetainerForm.new_fee_amount !== null) {
+       payload.new_fee_amount = renewRetainerForm.new_fee_amount;
+     }
+     if (renewRetainerForm.new_renewal_date) {
+       payload.new_renewal_date = renewRetainerForm.new_renewal_date;
+     }
+     await renewRetainer(authToken, renewRetainerId, payload);
+     await refreshRetainers();
+     toast('Retainer renewed and history saved.');
+     if (renewRetainerId) await loadRetainerHistory(renewRetainerId);
+   } catch (error) {
+     toast(error.message || 'Unable to renew retainer.');
    }
  };
  const removeProject = async project => {
@@ -1740,20 +1811,11 @@ const Retainers = () => (
   <>
     <SectionTitle
   title="Retainer Management"
-  desc="Track client fees, billing frequency and contract status."
+  desc="Client subscriptions & retainers: fees, renewal dates, terms and renewal history."
   action="Add retainer"
   onAction={() => {
-    setRetainerForm({
-      client_id: '',
-      retainer_name: '',
-      fee_amount: '',
-      currency: 'INR',
-      billing_frequency: 'monthly',
-      start_date: '',
-      end_date: '',
-      status: 'pending',
-      notes: ''
-    });
+    setEditingRetainerId(null);
+    setRetainerForm(makeEmptyRetainerForm());
     setModal('Add retainer');
   }}
 />
@@ -1773,17 +1835,25 @@ const Retainers = () => (
         <div className="toolbar">
           <div className="search-field">
             <Search size={15}/>
-            <input placeholder="Search retainers..." value={query} onChange={e=>setQuery(e.target.value)}/>
+            <input placeholder="Search retainer, plan, manager, client..." value={query} onChange={e=>setQuery(e.target.value)}/>
           </div>
+          <label className="owner-check" style={{display:'inline-flex',alignItems:'center',gap:'6px',fontSize:'12px',color:'#56637b',whiteSpace:'nowrap'}}>
+            <input
+              type="checkbox"
+              checked={showArchivedRetainers}
+              onChange={e=>setShowArchivedRetainers(e.target.checked)}
+            />
+            Show archived
+          </label>
         </div>
         <Table
           headers={[
             'Client',
-            'Retainer Fee',
-            'Currency',
-            'Billing Frequency',
-            'Start Date',
-            'End Date',
+            'Retainer / Plan',
+            'Fee',
+            'Billing',
+            'Period',
+            'Next renewal',
             'Status',
             'Actions'
           ]}
@@ -1791,16 +1861,35 @@ const Retainers = () => (
           {filteredRetainers.map(r => (
             <tr key={r.retainer_id}>
               <td><b>{r.client_name || '—'}</b></td>
-              <td>{r.fee_amount ?? '—'}</td>
-              <td>{r.currency || 'INR'}</td>
-              <td>{r.billing_frequency || '—'}</td>
-              <td>{r.start_date || '—'}</td>
-              <td>{r.end_date || '—'}</td>
-              <td><Status>{r.status}</Status></td>
+              <td>
+                <b>{r.retainer_name || '—'}</b>
+                {r.plan_name && <small style={{display:'block',color:'#8792a6'}}>{r.plan_name}</small>}
+                {r.account_manager && <small style={{display:'block',color:'#8792a6'}}>AM: {r.account_manager}</small>}
+              </td>
+              <td>{r.fee_amount != null && r.fee_amount !== '' ? `${r.currency || 'INR'} ${r.fee_amount}` : '—'}</td>
+              <td>
+                {r.billing_frequency || '—'}
+                {r.payment_terms && <small style={{display:'block',color:'#8792a6'}}>{r.payment_terms}</small>}
+              </td>
+              <td>{r.start_date || '—'} → {r.end_date || '—'}</td>
+              <td>
+                {r.renewal_date || '—'}
+                <small style={{display:'block',color:'#8792a6'}}>Auto-renew: {r.auto_renew ? 'Yes' : 'No'}</small>
+              </td>
+              <td><Status>{r.archived_at ? 'Archived' : r.status}</Status></td>
               <td>
                 <div className="table-actions">
-                  <button className="icon-btn" title="Edit retainer" onClick={() => openEditRetainer(r)}><Pencil size={15}/></button>
-                  <button className="icon-btn" title="Delete retainer" onClick={() => removeRetainer(r)}><Trash2 size={15}/></button>
+                  {!r.archived_at && (
+                    <button className="icon-btn" title="Edit retainer" onClick={() => openEditRetainer(r)}><Pencil size={15}/></button>
+                  )}
+                  {!r.archived_at && (
+                    <button className="icon-btn" title="Renew retainer & view history" onClick={() => openRenewRetainer(r)}><CalendarClock size={15}/></button>
+                  )}
+                  {!r.archived_at ? (
+                    <button className="icon-btn" title="Archive retainer (keeps history)" onClick={() => removeRetainer(r)}><Trash2 size={15}/></button>
+                  ) : (
+                    <button className="icon-btn" title="Restore retainer" onClick={() => restoreRetainerRecord(r)}><CheckCircle2 size={15}/></button>
+                  )}
                 </div>
               </td>
             </tr>
@@ -4999,257 +5088,6 @@ const statusDisplayMap = {
   Automatic resume parsing and secure server storage remain future implementation tasks.
 </p></>;
 
- const Influencers = () => {
-  const filteredInfluencers = influencerRecords.filter((influencer) =>
-    [
-      influencer.full_name,
-      influencer.primary_platform,
-      influencer.niche,
-      influencer.location,
-      influencer.status
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.toLowerCase())
-  );
-
-  const activeCount = influencerRecords.filter(
-    (item) => item.status === 'active'
-  ).length;
-
-  const engagementValues = influencerRecords
-    .map((item) => Number(item.engagement_rate))
-    .filter((value) => Number.isFinite(value));
-
-  const averageEngagement = engagementValues.length
-    ? `${(
-        engagementValues.reduce((total, value) => total + value, 0) /
-        engagementValues.length
-      ).toFixed(2)}%`
-    : '—';
-
-  return (
-    <>
-      <SectionTitle
-        title="Influencer & Creator Intelligence"
-        desc="Discover creators, compare rates and track campaign deliverables."
-        action="Add influencer"
-        onAction={() => {
-          setEditingInfluencerId(null);
-          setInfluencerForm({
-            full_name: '',
-            email: '',
-            contact_phone: '',
-            primary_platform: 'Instagram',
-            profile_url: '',
-            niche: '',
-            audience_size: '',
-            engagement_rate: '',
-            location: '',
-            status: 'prospect',
-            notes: ''
-          });
-          setModal('Add influencer');
-        }}
-      />
-
-      <div className="kpi-grid three">
-        <KPI
-          icon={Users}
-          label="Creators Tracked"
-          value={influencerRecords.length}
-          sub="Live database records"
-        />
-        <KPI
-          icon={Megaphone}
-          label="Active Creators"
-          value={activeCount}
-          sub="Currently active"
-          color="purple"
-        />
-        <KPI
-          icon={ChartNoAxesCombined}
-          label="Avg. Engagement"
-          value={averageEngagement}
-          sub="Based on available records"
-          color="cyan"
-        />
-      </div>
-
-      <div className="toolbar">
-        <div className="search-field">
-          <Search size={15} />
-          <input
-            placeholder="Search name, niche or location..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="panel">
-        {influencersLoading ? (
-          <p className="helper-note">Loading influencers...</p>
-        ) : influencersError ? (
-          <p className="helper-note">{influencersError}</p>
-        ) : (
-          <Table
-            headers={[
-              'Creator profile',
-              'Platform',
-              'Niche',
-              'Location',
-              'Audience',
-              'Engagement',
-              'Status',
-              'Actions'
-            ]}
-          >
-            {filteredInfluencers.map((influencer) => (
-              <tr key={influencer.influencer_id}>
-                <td>
-                  <b>{influencer.full_name}</b>
-                  <small>{influencer.email || 'No email'}</small>
-                </td>
-                <td>{influencer.primary_platform || '—'}</td>
-                <td>{influencer.niche || '—'}</td>
-                <td>{influencer.location || '—'}</td>
-                <td>
-                  {influencer.audience_size != null
-                    ? Number(influencer.audience_size).toLocaleString('en-IN')
-                    : '—'}
-                </td>
-                <td>
-                  {influencer.engagement_rate != null
-                    ? `${influencer.engagement_rate}%`
-                    : '—'}
-                </td>
-                <td>
-  <Status>{influencer.status}</Status>
-</td>
-<td>
-  <div className="table-actions">
-    <button
-      className="btn btn-outline"
-      onClick={() => editInfluencer(influencer)}
-    >
-      Edit
-    </button>
-    <button
-      className="btn btn-outline"
-      onClick={() => removeInfluencer(influencer)}
-    >
-      Delete
-    </button>
-  </div>
-</td>
-              </tr>
-            ))}
-          </Table>
-        )}
-
-        {!influencersLoading &&
-          !influencersError &&
-          filteredInfluencers.length === 0 && (
-            <p className="helper-note">
-              No influencer records found. Add your first influencer to get started.
-            </p>
-          )}
-      </div>
-    </>
-  );
-};
-
-const editInfluencer = (influencer) => {
-  setEditingInfluencerId(influencer.influencer_id);
-
-  setInfluencerForm({
-    full_name: influencer.full_name || '',
-    email: influencer.email || '',
-    contact_phone: influencer.contact_phone || '',
-    primary_platform: influencer.primary_platform || 'Instagram',
-    profile_url: influencer.profile_url || '',
-    niche: influencer.niche || '',
-    audience_size: influencer.audience_size ?? '',
-    engagement_rate: influencer.engagement_rate ?? '',
-    location: influencer.location || '',
-    status: influencer.status || 'prospect',
-    notes: influencer.notes || ''
-  });
-
-  setModal('Edit influencer');
-};
-
-const removeInfluencer = async (influencer) => {
-  if (!window.confirm(`Permanently delete ${influencer.full_name}?`)) {
-    return;
-  }
-
-  try {
-    await deleteInfluencer(authToken, influencer.influencer_id);
-
-    const result = await getInfluencers(authToken);
-    setInfluencerRecords(result.influencers || []);
-
-    toast('Influencer deleted successfully.');
-  } catch (error) {
-    toast(error.message || 'Unable to delete influencer.');
-  }
-};
-
-const saveInfluencer = async () => {
-  const name = influencerForm.full_name.trim();
-
-  if (!name) {
-    toast('Creator name is required.');
-    return;
-  }
-
-  const audience = influencerForm.audience_size.trim();
-  const engagement = influencerForm.engagement_rate.trim();
-
-  if (audience && (!/^\d+$/.test(audience) || !Number.isSafeInteger(Number(audience)))) {
-    toast('Audience size must be a valid non-negative integer.');
-    return;
-  }
-
-  if (engagement && (!Number.isFinite(Number(engagement)) || Number(engagement) < 0 || Number(engagement) > 100)) {
-    toast('Engagement rate must be between 0 and 100.');
-    return;
-  }
-
-  const payload = {
-    full_name: name,
-    email: influencerForm.email.trim() || null,
-    contact_phone: influencerForm.contact_phone.trim() || null,
-    primary_platform: influencerForm.primary_platform.trim() || null,
-    profile_url: influencerForm.profile_url.trim() || null,
-    niche: influencerForm.niche.trim() || null,
-    audience_size: audience ? Number(audience) : null,
-    engagement_rate: engagement ? Number(engagement) : null,
-    location: influencerForm.location.trim() || null,
-    status: influencerForm.status,
-    notes: influencerForm.notes.trim() || null
-  };
-
-  try {
-    if (editingInfluencerId) {
-      await updateInfluencer(authToken, editingInfluencerId, payload);
-      toast('Influencer updated successfully.');
-    } else {
-      await createInfluencer(authToken, payload);
-      toast('Influencer added successfully.');
-    }
-
-    const result = await getInfluencers(authToken);
-    setInfluencerRecords(result.influencers || []);
-    setModal('');
-    setEditingInfluencerId(null);
-  } catch (error) {
-    toast(error.message || 'Unable to save influencer.');
-  }
-};
-
 const saveProject = async () => {
   if (!projectForm.project_name.trim()) {
     toast('Project name is required.');
@@ -5496,13 +5334,22 @@ const saveCalendarEvent = async () => {
 
   try {
     const payload = {
-      ...retainerForm,
       client_id: String(retainerForm.client_id),
+      retainer_name: retainerForm.retainer_name.trim(),
+      plan_name: retainerForm.plan_name.trim() || null,
+      service_scope: retainerForm.service_scope.trim() || null,
       fee_amount: retainerForm.fee_amount === ''
         ? null
         : retainerForm.fee_amount,
+      currency: (retainerForm.currency || 'INR').toUpperCase(),
+      billing_frequency: retainerForm.billing_frequency,
       start_date: retainerForm.start_date || null,
       end_date: retainerForm.end_date || null,
+      renewal_date: retainerForm.renewal_date || null,
+      auto_renew: Boolean(retainerForm.auto_renew),
+      payment_terms: retainerForm.payment_terms.trim() || null,
+      account_manager: retainerForm.account_manager.trim() || null,
+      status: retainerForm.status,
       notes: retainerForm.notes.trim() || null
     };
 
@@ -5513,17 +5360,7 @@ const saveCalendarEvent = async () => {
     }
     await refreshRetainers();
 
-    setRetainerForm({
-      client_id: '',
-      retainer_name: '',
-      fee_amount: '',
-      currency: 'INR',
-      billing_frequency: 'monthly',
-      start_date: '',
-      end_date: '',
-      status: 'pending',
-      notes: ''
-    });
+    setRetainerForm(makeEmptyRetainerForm());
 
     const wasEditing = Boolean(editingRetainerId);
     setEditingRetainerId(null);
@@ -5788,6 +5625,7 @@ const isClientModal =
 
 const isRetainerModal =
   modal === 'Add retainer' || modal === 'Edit retainer';
+const isRetainerRenewModal = modal === 'Renew retainer';
 const isEmployeeModal =
   modal === 'Add employee' || modal === 'Edit employee';
 
@@ -5798,9 +5636,6 @@ const isCandidateModal =
 
 const isCalendarModal =
   modal === 'Add event' || modal === 'Edit event';
-
-const isInfluencerModal =
-  modal === 'Add influencer' || modal === 'Edit influencer'; 
 
 const isResumePreview = modal === 'Resume preview';
 const isEmployeeCredentialsModal = modal === 'Employee Login Credentials';
@@ -5842,6 +5677,8 @@ const onResumePick = (event) => {
 
   return <div className="modal-backdrop" onClick={()=>setModal('')}><div className={`modal ${isCandidateModal?'candidate-modal':''}`} onClick={e=>e.stopPropagation()}><div className="modal-head"><div><h2>{modal}</h2><p>{isResumePreview
   ? 'Candidate details and attached resume preview.'
+  : isRetainerRenewModal
+  ? 'Approve a retainer renewal and review change history.'
   : isRetainerModal
   ? 'Create and manage client retainer contracts.'
   : isCandidateModal
@@ -5882,7 +5719,98 @@ const onResumePick = (event) => {
     </div>
   </div>
 ) : isClientModal ? (<><div className="form-grid candidate-form-grid"><label>Client name *<input value={clientForm.client_name} onChange={e=>setClientForm(old=>({...old,client_name:e.target.value}))} placeholder="e.g. Brandorra Client" autoFocus/></label><label>Company name<input value={clientForm.company_name} onChange={e=>setClientForm(old=>({...old,company_name:e.target.value}))} placeholder="Registered company name"/></label><label>Contact person<input value={clientForm.contact_person} onChange={e=>setClientForm(old=>({...old,contact_person:e.target.value}))} placeholder="Primary contact"/></label><label>Email<input type="email" value={clientForm.email} onChange={e=>setClientForm(old=>({...old,email:e.target.value}))} placeholder="contact@example.com"/></label><label>Phone<input value={clientForm.phone} onChange={e=>setClientForm(old=>({...old,phone:e.target.value}))} placeholder="Phone number"/></label><label>Industry<input value={clientForm.industry} onChange={e=>setClientForm(old=>({...old,industry:e.target.value}))} placeholder="e.g. Retail, Healthcare"/></label><label>Client status<select value={clientForm.status} onChange={e=>setClientForm(old=>({...old,status:e.target.value}))}><option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label><label className="full-form-field">Notes<textarea value={clientForm.notes} onChange={e=>setClientForm(old=>({...old,notes:e.target.value}))} placeholder="Additional client details"/></label></div><div className="modal-actions"><button className="btn btn-outline" onClick={()=>setModal('')}>Cancel</button><button className="btn btn-primary" onClick={saveClient}><CheckCircle2 size={15}/> {editingClientId ? 'Update client' : 'Save client'}</button>
-</div></>) : isRetainerModal ? <>
+</div></>) : isRetainerRenewModal ? (() => {
+  const target = retainerRecords.find(r => r.retainer_id === renewRetainerId) || null;
+  const history = retainerHistory || [];
+  return <>
+    {target ? (
+      <div className="helper-note" style={{display:'block'}}>
+        <b>{target.client_name}</b> · {target.retainer_name}
+        {target.plan_name ? ` · ${target.plan_name}` : ''}
+        <br/>
+        Current fee: {target.fee_amount != null && target.fee_amount !== '' ? `${target.currency || 'INR'} ${target.fee_amount}` : '—'}
+        {' · '}Billing: {target.billing_frequency || '—'}
+        {' · '}Current renewal: {target.renewal_date || '—'}
+        {' · '}Auto-renew: {target.auto_renew ? 'Yes' : 'No'}
+        {' · '}Status: {target.status}
+      </div>
+    ) : (
+      <p className="helper-note">Retainer details were not found. Close this dialog and refresh.</p>
+    )}
+
+    <div className="form-grid candidate-form-grid">
+      <label>
+        New fee amount ({target?.currency || 'INR'})
+        <input
+          type="number"
+          min="0"
+          step="0.01"
+          value={renewRetainerForm.new_fee_amount}
+          onChange={e => setRenewRetainerForm(old => ({ ...old, new_fee_amount: e.target.value }))}
+          placeholder="Leave as-is or enter revised fee"
+        />
+      </label>
+      <label>
+        Next renewal date
+        <input
+          type="date"
+          value={renewRetainerForm.new_renewal_date}
+          onChange={e => setRenewRetainerForm(old => ({ ...old, new_renewal_date: e.target.value }))}
+        />
+      </label>
+      <label className="full-form-field">
+        Renewal / approval note
+        <textarea
+          value={renewRetainerForm.note}
+          onChange={e => setRenewRetainerForm(old => ({ ...old, note: e.target.value }))}
+          placeholder="e.g. Renewed for 6 months, invoice #, revised scope..."
+        />
+      </label>
+    </div>
+
+    <h3 style={{margin:'14px 0 6px',fontSize:'14px'}}>Renewal history</h3>
+    {retainerHistoryLoading ? (
+      <p className="helper-note">Loading history...</p>
+    ) : history.length === 0 ? (
+      <p className="helper-note">No renewal history recorded yet.</p>
+    ) : (
+      <div style={{display:'flex',flexDirection:'column',gap:'8px',maxHeight:'230px',overflowY:'auto'}}>
+        {history.map(item => (
+          <div key={item.history_id} style={{border:'1px solid #e8eef7',borderRadius:'10px',padding:'9px 11px',fontSize:'12px',background:'#fafcff'}}>
+            <b style={{textTransform:'capitalize'}}>{String(item.event_type || '').replace(/_/g, ' ')}</b>
+            <span style={{color:'#8792a6'}}>
+              {' · '}{item.performed_by_name || 'User'}{' · '}
+              {new Date(item.created_at).toLocaleString('en-IN', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}
+            </span>
+            <div style={{color:'#3b4964',marginTop:'4px',lineHeight:1.5}}>
+              {item.old_fee_amount != null || item.new_fee_amount != null
+                ? `Fee: ${item.old_fee_amount ?? '—'} → ${item.new_fee_amount ?? '—'}`
+                : null}
+              {(item.old_renewal_date || item.new_renewal_date) && (
+                <>{item.old_fee_amount != null || item.new_fee_amount != null ? ' · ' : ''}
+                  Renewal: {item.old_renewal_date || '—'} → {item.new_renewal_date || '—'}</>
+              )}
+              {(item.old_end_date || item.new_end_date) && (
+                <> · End: {item.old_end_date || '—'} → {item.new_end_date || '—'}</>
+              )}
+              {item.old_status !== item.new_status && (item.old_status || item.new_status) && (
+                <> · Status: {item.old_status || '—'} → {item.new_status || '—'}</>
+              )}
+              {item.note && <div style={{color:'#5c6880',marginTop:'3px'}}>Note: {item.note}</div>}
+            </div>
+          </div>
+        ))}
+      </div>
+    )}
+
+    <div className="modal-actions">
+      <button className="btn btn-outline" onClick={() => setModal('')}>Close</button>
+      <button className="btn btn-primary" onClick={submitRenewRetainer} disabled={!target || retainerHistoryLoading}>
+        <CheckCircle2 size={15}/> Approve renewal
+      </button>
+    </div>
+  </>;
+})() : isRetainerModal ? <>
 
 <div className="form-grid candidate-form-grid">
 
@@ -5913,6 +5841,30 @@ const onResumePick = (event) => {
         retainer_name: e.target.value
       }))}
       placeholder="e.g. Monthly Digital Marketing"
+    />
+  </label>
+
+  <label>
+    Plan / package name
+    <input
+      value={retainerForm.plan_name}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        plan_name: e.target.value
+      }))}
+      placeholder="e.g. Growth Retainer – Social + Ads"
+    />
+  </label>
+
+  <label className="full-form-field">
+    Service scope / deliverables
+    <textarea
+      value={retainerForm.service_scope}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        service_scope: e.target.value
+      }))}
+      placeholder="What is included: platforms, deliverables, posting frequency, ad budget, reporting..."
     />
   </label>
 
@@ -5981,6 +5933,58 @@ const onResumePick = (event) => {
         ...old,
         end_date: e.target.value
       }))}
+    />
+  </label>
+
+  <label>
+    Next renewal date
+    <input
+      type="date"
+      value={retainerForm.renewal_date}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        renewal_date: e.target.value
+      }))}
+    />
+  </label>
+
+  <label>
+    Auto-renew
+    <select
+      value={retainerForm.auto_renew ? 'yes' : 'no'}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        auto_renew: e.target.value === 'yes'
+      }))}
+    >
+      <option value="no">No</option>
+      <option value="yes">Yes</option>
+    </select>
+  </label>
+
+  <label>
+    Payment terms
+    <input
+      maxLength="120"
+      value={retainerForm.payment_terms}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        payment_terms: e.target.value
+      }))}
+      placeholder="e.g. Advance by 5th, Net 15, 50% upfront"
+    />
+  </label>
+
+  <label>
+    Account manager
+    <input
+      maxLength="150"
+      value={retainerForm.account_manager}
+      onChange={e => setRetainerForm(old => ({
+        ...old,
+        account_manager: e.target.value
+      }))}
+      placeholder="Who manages this client account?"
     />
   </label>
 
@@ -6417,49 +6421,6 @@ const onResumePick = (event) => {
     <button className="btn btn-primary" onClick={saveCalendarEvent}><CheckCircle2 size={15}/> {editingCalendarId ? 'Update event' : 'Save event'}</button>
   </div>
 
-</>:isInfluencerModal?<><div className="form-grid candidate-form-grid">
-  <label>Full name *
-    <input value={influencerForm.full_name} onChange={e => setInfluencerForm(old => ({...old, full_name: e.target.value}))} placeholder="Creator's full name" autoFocus/>
-  </label>
-  <label>Email
-    <input type="email" value={influencerForm.email} onChange={e => setInfluencerForm(old => ({...old, email: e.target.value}))} placeholder="creator@example.com"/>
-  </label>
-  <label>Contact phone
-    <input value={influencerForm.contact_phone} onChange={e => setInfluencerForm(old => ({...old, contact_phone: e.target.value}))} placeholder="+91..."/>
-  </label>
-  <label>Primary platform
-    <select value={influencerForm.primary_platform} onChange={e => setInfluencerForm(old => ({...old, primary_platform: e.target.value}))}>
-      <option>Instagram</option><option>YouTube</option><option>Facebook</option><option>LinkedIn</option><option>X</option><option>Other</option>
-    </select>
-  </label>
-  <label>Profile URL
-    <input value={influencerForm.profile_url} onChange={e => setInfluencerForm(old => ({...old, profile_url: e.target.value}))} placeholder="https://..."/>
-  </label>
-  <label>Niche
-    <input value={influencerForm.niche} onChange={e => setInfluencerForm(old => ({...old, niche: e.target.value}))} placeholder="Fashion, Tech, Lifestyle..."/>
-  </label>
-  <label>Audience size
-    <input type="number" min="0" value={influencerForm.audience_size} onChange={e => setInfluencerForm(old => ({...old, audience_size: e.target.value}))} placeholder="e.g. 50000"/>
-  </label>
-  <label>Engagement rate (%)
-    <input type="number" min="0" max="100" step="0.01" value={influencerForm.engagement_rate} onChange={e => setInfluencerForm(old => ({...old, engagement_rate: e.target.value}))} placeholder="e.g. 4.5"/>
-  </label>
-  <label>Location
-    <input value={influencerForm.location} onChange={e => setInfluencerForm(old => ({...old, location: e.target.value}))} placeholder="City, Country"/>
-  </label>
-  <label>Status
-    <select value={influencerForm.status} onChange={e => setInfluencerForm(old => ({...old, status: e.target.value}))}>
-      <option value="prospect">Prospect</option><option value="active">Active</option><option value="inactive">Inactive</option>
-    </select>
-  </label>
-  <label className="full-form-field">Notes
-    <textarea value={influencerForm.notes} onChange={e => setInfluencerForm(old => ({...old, notes: e.target.value}))} placeholder="Creator details, collaboration history..."/>
-  </label>
-</div>
-<div className="modal-actions">
-  <button className="btn btn-outline" onClick={() => setModal('')}>Cancel</button>
-  <button className="btn btn-primary" onClick={saveInfluencer}><CheckCircle2 size={15}/> {editingInfluencerId ? 'Update influencer' : 'Save influencer'}</button>
-</div>
 </>:isCandidateModal?<><div className="form-grid candidate-form-grid">
 <label>Full name *<input value={candidateForm.name} onChange={e=>updateCandidateField('name',e.target.value)} placeholder="e.g. Ayesha Khan" autoFocus/></label><label>Role / position *<input value={candidateForm.role} onChange={e=>updateCandidateField('role',e.target.value)} placeholder="e.g. Graphic Designer"/></label><label>Experience<input value={candidateForm.experience} onChange={e=>updateCandidateField('experience',e.target.value)} placeholder="e.g. 3 years"/></label><label>Expected CTC<input value={candidateForm.ctc} onChange={e=>updateCandidateField('ctc',e.target.value)} placeholder="e.g. 4.5 LPA"/></label><label>Email<input type="email" value={candidateForm.email} onChange={e=>updateCandidateField('email',e.target.value)} placeholder="candidate@example.com"/></label><label>Phone<input value={candidateForm.phone} onChange={e=>updateCandidateField('phone',e.target.value)} placeholder="+91 98765 43210"/></label><label>Source platform<select value={candidateForm.source} onChange={e=>updateCandidateField('source',e.target.value)}><option>WorkIndia</option><option>Indeed</option><option>LinkedIn</option><option>Hirect</option><option>Direct Application</option><option>Referral</option></select></label><label>Hiring stage<select value={candidateForm.status} onChange={e=>updateCandidateField('status',e.target.value)}>{['New','Shortlisted','Interview','Trial Task','Offer','Hired','Rejected'].map(x=><option key={x}>{x}</option>)}</select></label><label className="full-form-field">Core skills<input value={candidateForm.skills} onChange={e=>updateCandidateField('skills',e.target.value)} placeholder="Photoshop, Figma, Illustrator"/></label></div><div className="upload-zone"><Upload size={25}/><b>{uploadedResume?uploadedResume.file.name:'Attach a resume (optional for Add candidate)'}</b><small>PDF, DOC or DOCX · File stays in this browser session; it is not sent to a server.</small><input type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={onResumePick}/>{uploadedResume&&<><span className="file-selected-note"><CheckCircle2 size={14}/> Selected · {(uploadedResume.file.size/1024).toFixed(0)} KB</span>{(uploadedResume.type==='application/pdf'||uploadedResume.file.name.toLowerCase().endsWith('.pdf'))?<iframe title="Selected resume preview" src={uploadedResume.url} className="resume-upload-pdf"/>:<small>Browser preview is available for PDFs only. The DOC/DOCX file will be attached by filename.</small>}</>}</div><p className="helper-note"><CircleAlert size={15}/> Candidate details are saved in React state for this session only. Resume text is not automatically parsed and files are not uploaded to a server.</p><div className="modal-actions"><button className="btn btn-outline" onClick={()=>setModal('')}>Cancel</button><button className="btn btn-primary" onClick={saveCandidate}><CheckCircle2 size={15}/> Save candidate</button></div></>:<><div className="form-grid"><label>Full name / title<input placeholder={modal==='Add task'?'e.g. Landing page redesign':'Enter name or title'}/></label>
 <label>Role / category
@@ -6598,7 +6559,7 @@ const onResumePick = (event) => {
   };
 
 
- const pageMap={'Dashboard':Dashboard(),'Clients & Retainers':Clients(),'Projects & Campaigns':Projects(),'Content Calendar':Calendar(),'Employees':People(),'Payroll':Payroll(),'Attendance & Leave':Attendance(),'Recruitment & Resumes':Recruitment(),'Influencers':Influencers(),'Reports & Analytics':<Reports clientRecords={clientRecords} employeeRecords={employeeRecords} candidateRecords={candidateRecords} candidateDataLoaded={candidateDataLoaded} projectRecords={projectRecords} campaignRecords={campaignRecords} calendarEvents={calendarEvents} attendanceRecords={attendanceRecords} influencerRecords={influencerRecords} retainerRecords={retainerRecords} tasksState={tasksState}/>,
+ const pageMap={'Dashboard':Dashboard(),'Clients & Retainers':Clients(),'Projects & Campaigns':Projects(),'Content Calendar':Calendar(),'Employees':People(),'Payroll':Payroll(),'Attendance & Leave':Attendance(),'Recruitment & Resumes':Recruitment(),'Influencers':<InfluencersModule authToken={authToken} toast={toast} records={influencerRecords} setRecords={setInfluencerRecords}/>,'Reports & Analytics':<Reports clientRecords={clientRecords} employeeRecords={employeeRecords} candidateRecords={candidateRecords} candidateDataLoaded={candidateDataLoaded} projectRecords={projectRecords} campaignRecords={campaignRecords} calendarEvents={calendarEvents} attendanceRecords={attendanceRecords} influencerRecords={influencerRecords} retainerRecords={retainerRecords} tasksState={tasksState}/>,
   'Settings':<SettingsPage authToken={authToken} authUser={authUser} toast={toast} onLogout={handleLogout}/>,...(isOwnerUser?{'Owner Console':<OwnerConsole authToken={authToken} authUser={authUser} toast={toast}/>}:{})};
  if (!authToken || !authUser) {
    return <Login onLogin={handleLogin} loading={authLoading} error={authError} />;
